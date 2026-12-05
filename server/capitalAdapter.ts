@@ -1147,6 +1147,10 @@ export class CapitalComAdapter {
     return { orders, quotes };
   }
 
+  private sanitizeNumeric(value: number): number {
+    return Number(value.toFixed(6));
+  }
+
   public async submitOrder(
     environment: BrokerEnvironment,
     order: CapitalOrderSubmission
@@ -1159,10 +1163,14 @@ export class CapitalComAdapter {
       const payload: Record<string, unknown> = {
         epic: order.epic,
         direction: order.direction,
-        size: order.size,
+        size: this.sanitizeNumeric(order.size),
       };
-      if (typeof order.stopLevel === 'number') payload.stopLevel = order.stopLevel;
-      if (typeof order.profitLevel === 'number') payload.profitLevel = order.profitLevel;
+      if (typeof order.stopLevel === 'number' && Number.isFinite(order.stopLevel)) {
+        payload.stopLevel = this.sanitizeNumeric(order.stopLevel);
+      }
+      if (typeof order.profitLevel === 'number' && Number.isFinite(order.profitLevel)) {
+        payload.profitLevel = this.sanitizeNumeric(order.profitLevel);
+      }
       return this.request<{ dealReference: string }>(
         environment,
         '/positions',
@@ -1177,12 +1185,19 @@ export class CapitalComAdapter {
     const payload: Record<string, unknown> = {
       epic: order.epic,
       direction: order.direction,
-      size: order.size,
+      size: this.sanitizeNumeric(order.size),
       type: order.orderType,
-      level: order.level,
+      level:
+        typeof order.level === 'number' && Number.isFinite(order.level)
+          ? this.sanitizeNumeric(order.level)
+          : order.level,
     };
-    if (typeof order.stopLevel === 'number') payload.stopLevel = order.stopLevel;
-    if (typeof order.profitLevel === 'number') payload.profitLevel = order.profitLevel;
+    if (typeof order.stopLevel === 'number' && Number.isFinite(order.stopLevel)) {
+      payload.stopLevel = this.sanitizeNumeric(order.stopLevel);
+    }
+    if (typeof order.profitLevel === 'number' && Number.isFinite(order.profitLevel)) {
+      payload.profitLevel = this.sanitizeNumeric(order.profitLevel);
+    }
     return this.request<{ dealReference: string }>(
       environment,
       '/workingorders',
@@ -1196,12 +1211,44 @@ export class CapitalComAdapter {
 
   public async getConfirmation(
     environment: BrokerEnvironment,
-    dealReference: string
+    dealReference: string,
+    maxAttempts = 4
   ): Promise<CapitalConfirmResponse> {
-    return this.request<CapitalConfirmResponse>(
-      environment,
-      `/confirms/${encodeURIComponent(dealReference)}`
-    );
+    const delays = [0, 250, 500, 900];
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < Math.max(1, maxAttempts); attempt++) {
+      const waitMs = delays[attempt] ?? 900;
+      if (waitMs > 0) {
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
+      try {
+        const res = await this.request<CapitalConfirmResponse>(
+          environment,
+          `/confirms/${encodeURIComponent(dealReference)}`
+        );
+        if (
+          res &&
+          (res.dealStatus === 'ACCEPTED' || res.dealStatus === 'REJECTED' || attempt === maxAttempts - 1)
+        ) {
+          return res;
+        }
+        lastError = new Error(`Confirmation pending for ${dealReference} (${res?.dealStatus ?? 'PENDING'})`);
+      } catch (err) {
+        lastError = err;
+        const msg = err instanceof Error ? err.message : '';
+        const isTransientConfirmMiss =
+          msg.includes('404') ||
+          msg.includes('429') ||
+          msg.includes('502') ||
+          msg.includes('503') ||
+          msg.includes('timeout') ||
+          msg.includes('TimeoutError');
+        if (!isTransientConfirmMiss || attempt === maxAttempts - 1) {
+          throw err;
+        }
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(`Confirmation unavailable for ${dealReference}`);
   }
 
   public async closePosition(
@@ -1222,8 +1269,12 @@ export class CapitalComAdapter {
     profitLevel: number | null
   ): Promise<{ dealReference?: string }> {
     const body: Record<string, unknown> = {};
-    if (typeof stopLevel === 'number') body.stopLevel = stopLevel;
-    if (typeof profitLevel === 'number') body.profitLevel = profitLevel;
+    if (typeof stopLevel === 'number' && Number.isFinite(stopLevel)) {
+      body.stopLevel = this.sanitizeNumeric(stopLevel);
+    }
+    if (typeof profitLevel === 'number' && Number.isFinite(profitLevel)) {
+      body.profitLevel = this.sanitizeNumeric(profitLevel);
+    }
     return this.request<{ dealReference?: string }>(
       environment,
       `/positions/${encodeURIComponent(dealId)}`,

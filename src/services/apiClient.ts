@@ -176,6 +176,11 @@ export const api = {
       method: 'POST',
     }),
 
+  reconcileBrokerNow: () =>
+    apiFetch<{ ok: boolean; closedPositions: number; changed: boolean }>('/api/v1/oms/reconcile', {
+      method: 'POST',
+    }),
+
   cancelOrder: (commandId: string) =>
     apiFetch<{ order: OrderCommand }>(`/api/v1/orders/${encodeURIComponent(commandId)}/cancel`, {
       method: 'POST',

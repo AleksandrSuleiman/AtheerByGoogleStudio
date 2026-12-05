@@ -1003,6 +1003,31 @@ async function startServer() {
     }
   });
 
+  app.post('/api/v1/oms/reconcile', requireOperatorAuth, async (req, res) => {
+    try {
+      const env = store.state.activeEnvironment;
+      if (!capitalAdapter.hasActiveSession(env)) {
+        res.status(400).json({ error: `Capital.com ${env} session inactive` });
+        return;
+      }
+      const result = await riskOms.reconcileBrokerState(env);
+      const sess = (req as Request & { operatorSession?: ActiveSession }).operatorSession;
+      store.appendAudit({
+        actor: sess?.actor || 'Owner',
+        domain: 'OMS',
+        environment: env,
+        action: 'MANUAL_BROKER_RECONCILE',
+        correlationId: `recon-${Date.now()}`,
+        summary: `Synced Capital.com ${env} positions, working orders, and unresolved commands`,
+      });
+      store.save();
+      broadcast({ type: 'SNAPSHOT_UPDATED' });
+      res.json({ ok: true, closedPositions: result.closedPositions.length, changed: result.changed });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Broker sync failed' });
+    }
+  });
+
   app.post('/api/v1/orders/:commandId/cancel', requireOperatorAuth, async (req, res) => {
     try {
       const sess = (req as Request & { operatorSession?: ActiveSession }).operatorSession;
@@ -1738,7 +1763,11 @@ async function startServer() {
       const hasActiveExposure =
         store.state.positions.some((p) => p.environment === env && p.status === 'OPEN') ||
         store.state.orders.some(
-          (o) => o.environment === env && o.orderType !== 'MARKET' && o.state === 'CONFIRMED'
+          (o) =>
+            o.environment === env &&
+            ((o.orderType !== 'MARKET' && o.state === 'CONFIRMED') ||
+              o.state === 'UNKNOWN' ||
+              o.state === 'SUBMISSION_PENDING')
         );
       setTimeout(runReconcileCycle, hasActiveExposure ? 2_500 : 10_000);
     }

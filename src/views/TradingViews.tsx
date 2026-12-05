@@ -52,6 +52,22 @@ export function OrderEntryView() {
     setPreflight(null);
   }, [selectedEpic, direction, quote]);
 
+  // Align order size safely to the selected instrument's dealing bounds when switching instruments
+  useEffect(() => {
+    if (!inst) return;
+    const minSz = inst.spec.minDealSize || 0.01;
+    const step = inst.spec.sizeIncrement || minSz;
+    const current = Number(size);
+    const stepStr = step.toString();
+    const stepDec = stepStr.includes('.') ? Math.min(6, stepStr.split('.')[1].length) : 0;
+    const safeDefault = Number(Math.max(minSz, step).toFixed(stepDec));
+    if (!Number.isFinite(current) || current < minSz || current > inst.spec.maxDealSize || (quote && current * quote.ask * (inst.spec.marginFactorPct / 100) > Math.max(50, (account?.equity ?? 1000) * 0.5))) {
+      setSize(String(safeDefault));
+      setPreflight(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedEpic, inst?.instrumentId]);
+
   if (!snapshot || !account) return null;
 
   if (!inst) {
@@ -472,6 +488,21 @@ export function OrdersExecutionView() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Tooltip
+            title="Sync Broker & Reconcile"
+            content="Queries Capital.com live accounts, open positions, working orders, and deal confirmations to resolve any UNKNOWN commands."
+          >
+            <button
+              type="button"
+              onClick={() =>
+                runAction(() => api.reconcileBrokerNow(), 'Synced Capital.com broker state')
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent-teal)]"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Sync &amp; Reconcile Broker
+            </button>
+          </Tooltip>
           <button
             type="button"
             onClick={() => setScreen('order_entry')}
@@ -483,10 +514,20 @@ export function OrdersExecutionView() {
       </div>
 
       {hasUnknown && (
-        <div className="p-3 rounded-lg border border-[var(--negative)] bg-[var(--negative)]/10 text-xs flex items-center justify-between gap-3">
+        <div className="p-3 rounded-lg border border-[var(--negative)] bg-[var(--negative)]/10 text-xs flex flex-wrap items-center justify-between gap-3">
           <div>
             <strong>UNKNOWN — RECONCILIATION REQUIRED:</strong> One or more orders experienced a transport timeout. No blind retry is allowed until broker confirmation is queried.
           </div>
+          <button
+            type="button"
+            onClick={() =>
+              runAction(() => api.reconcileBrokerNow(), 'Queried Capital.com broker confirmations')
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--accent-teal)] text-[var(--accent-gold-fg)] font-semibold"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Query Broker Now
+          </button>
         </div>
       )}
 
@@ -541,18 +582,23 @@ export function OrdersExecutionView() {
                     <td className="py-2.5 px-3 font-mono text-[11px] text-[var(--text-secondary)]">
                       {ord.dealId ?? ord.dealReference ?? '—'}
                     </td>
-                    <td className="py-2.5 px-3 font-mono text-[11px] font-semibold">
+                    <td className="py-2.5 px-3">
                       <span
-                        className={
+                        className={`font-mono text-[11px] font-semibold ${
                           ord.state === 'RECONCILED' || ord.state === 'CONFIRMED'
                             ? 'text-[var(--positive)]'
                             : ord.state === 'UNKNOWN' || ord.state === 'REJECTED'
                             ? 'text-[var(--negative)]'
                             : 'text-[var(--warning)]'
-                        }
+                        }`}
                       >
                         {ord.state}
                       </span>
+                      {(ord.rejectReason || ord.brokerResponseSummary) && (
+                        <div className="text-[10px] text-[var(--text-muted)] max-w-[240px] truncate" title={ord.rejectReason || ord.brokerResponseSummary}>
+                          {ord.rejectReason || ord.brokerResponseSummary}
+                        </div>
+                      )}
                     </td>
                     <td className="py-2.5 px-3 text-right">
                       {ord.state === 'UNKNOWN' && (

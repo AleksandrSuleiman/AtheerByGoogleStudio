@@ -99,6 +99,13 @@ export class RiskAndOmsEngine {
     }
 
     const liveOpenDealIds = new Set(liveOpen.map((p) => p.dealId));
+    for (const lp of liveOpen) {
+      const inst = this.store.state.instruments.find((i) => i.brokerEpic === lp.brokerEpic);
+      const marginPct = (inst?.spec.marginFactorPct ?? 5) / 100;
+      const contractSize = inst?.spec.contractSize ?? 1;
+      lp.marginUsed = Number((lp.entryPrice * lp.size * contractSize * marginPct).toFixed(2));
+    }
+
     const prevOpen = this.store.state.positions.filter(
       (p) => p.environment === environment && p.status === 'OPEN'
     );
@@ -180,8 +187,171 @@ export class RiskAndOmsEngine {
       this.store.state.orders.length = 200;
     }
 
+    // Auto-reconcile any UNKNOWN commands against confirmed deals, live open positions, or working orders
+    const resolvedAnyUnknown = await this.reconcilePendingUnknownOrders(
+      environment,
+      liveOpen,
+      liveWorking
+    );
+    if (resolvedAnyUnknown) {
+      changed = true;
+    }
+
     this.store.save();
     return { closedPositions: closedByBroker, changed };
+  }
+
+  private roundToTick(price: number | null | undefined, tickSize?: number): number | null {
+    if (price === undefined || price === null || !Number.isFinite(price)) return null;
+    if (!tickSize || !Number.isFinite(tickSize) || tickSize <= 0) {
+      return Number(price.toFixed(6));
+    }
+    const tickStr = tickSize.toString();
+    const decimals = tickStr.includes('.') ? Math.min(6, tickStr.split('.')[1].length) : 0;
+    return Number((Math.round(price / tickSize) * tickSize).toFixed(decimals));
+  }
+
+  private resolveAmbiguousIncident(commandId: string, nowIso: string): void {
+    for (const inc of this.store.state.incidents) {
+      if (
+        inc.status === 'OPEN' &&
+        inc.title.includes(commandId)
+      ) {
+        inc.status = 'RESOLVED';
+        inc.resolvedAt = nowIso;
+      }
+    }
+  }
+
+  private async reconcilePendingUnknownOrders(
+    environment: BrokerEnvironment,
+    liveOpen: Position[],
+    liveWorking: OrderCommand[]
+  ): Promise<boolean> {
+    const unknownOrders = this.store.state.orders.filter(
+      (o) => o.environment === environment && o.state === 'UNKNOWN'
+    );
+    if (unknownOrders.length === 0) return false;
+
+    const nowIso = new Date().toISOString();
+    const claimedDealIds = new Set(
+      this.store.state.orders
+        .filter((o) => o.environment === environment && o.state !== 'UNKNOWN' && o.dealId)
+        .map((o) => o.dealId as string)
+    );
+    let anyChanged = false;
+
+    for (const cmd of unknownOrders) {
+      if (cmd.dealReference) {
+        try {
+          const confirm = await this.capitalAdapter.getConfirmation(
+            environment,
+            cmd.dealReference,
+            2
+          );
+          if (confirm.dealStatus === 'ACCEPTED') {
+            const dealId =
+              confirm.affectedDeals?.[0]?.dealId ?? confirm.dealId ?? cmd.dealReference;
+            cmd.dealId = dealId;
+            claimedDealIds.add(dealId);
+            cmd.executedPrice = confirm.level ?? cmd.executedPrice ?? cmd.requestedPrice;
+            cmd.state = cmd.orderType === 'MARKET' ? 'RECONCILED' : 'CONFIRMED';
+            cmd.brokerResponseSummary = `Auto-reconciled via /confirms/${cmd.dealReference} (${dealId})`;
+            cmd.updatedAt = nowIso;
+            this.resolveAmbiguousIncident(cmd.commandId, nowIso);
+            this.store.appendAudit({
+              actor: 'OMS Reconciler',
+              domain: 'OMS',
+              environment,
+              action: 'ORDER_RECONCILED_FROM_UNKNOWN',
+              correlationId: cmd.correlationId,
+              summary: `${cmd.commandId} (${cmd.brokerEpic}) resolved from UNKNOWN -> ${cmd.state} (${dealId})`,
+            });
+            this.store.pushNotification({
+              category: 'ORDER',
+              severity: 'INFO',
+              environment,
+              title: `Order Reconciled: ${cmd.direction} ${cmd.brokerEpic}`,
+              message: `${cmd.size} units confirmed on Capital.com @ ${cmd.executedPrice} (${dealId})`,
+            });
+            anyChanged = true;
+            continue;
+          }
+          if (confirm.dealStatus === 'REJECTED') {
+            cmd.state = 'REJECTED';
+            cmd.rejectReason = confirm.reason ?? confirm.status ?? 'Rejected by Capital.com';
+            cmd.brokerResponseSummary = `Reconciled as REJECTED via /confirms/${cmd.dealReference}`;
+            cmd.updatedAt = nowIso;
+            this.resolveAmbiguousIncident(cmd.commandId, nowIso);
+            anyChanged = true;
+            continue;
+          }
+        } catch {
+          // Fall through to live /positions and /workingorders matching
+        }
+      }
+
+      const cmdCreatedMs = Date.parse(cmd.createdAt) || Date.now();
+      if (cmd.orderType === 'MARKET') {
+        const matchedPos = liveOpen.find((p) => {
+          if (claimedDealIds.has(p.dealId)) return false;
+          if (p.brokerEpic !== cmd.brokerEpic || p.direction !== cmd.direction) return false;
+          if (Math.abs(p.size - cmd.size) > 1e-6) return false;
+          const openedMs = Date.parse(p.openedAt) || cmdCreatedMs;
+          return openedMs >= cmdCreatedMs - 30_000 && openedMs <= cmdCreatedMs + 180_000;
+        });
+        if (matchedPos) {
+          cmd.dealId = matchedPos.dealId;
+          claimedDealIds.add(matchedPos.dealId);
+          cmd.executedPrice = matchedPos.entryPrice;
+          cmd.state = 'RECONCILED';
+          cmd.brokerResponseSummary = `Matched live Capital.com position ${matchedPos.dealId} after transport ambiguity`;
+          cmd.updatedAt = nowIso;
+          this.resolveAmbiguousIncident(cmd.commandId, nowIso);
+          this.store.appendAudit({
+            actor: 'OMS Reconciler',
+            domain: 'OMS',
+            environment,
+            action: 'ORDER_RECONCILED_FROM_UNKNOWN',
+            correlationId: cmd.correlationId,
+            summary: `${cmd.commandId} matched open Capital.com position ${matchedPos.dealId} @ ${matchedPos.entryPrice}`,
+          });
+          this.store.pushNotification({
+            category: 'ORDER',
+            severity: 'INFO',
+            environment,
+            title: `Order Reconciled: ${cmd.direction} ${cmd.brokerEpic}`,
+            message: `Broker fill matched (${matchedPos.dealId}) @ ${matchedPos.entryPrice}`,
+          });
+          anyChanged = true;
+        }
+      } else {
+        const matchedWo = liveWorking.find((w) => {
+          if (!w.dealId || claimedDealIds.has(w.dealId)) return false;
+          if (w.brokerEpic !== cmd.brokerEpic || w.direction !== cmd.direction) return false;
+          return Math.abs(w.size - cmd.size) <= 1e-6;
+        });
+        if (matchedWo && matchedWo.dealId) {
+          cmd.dealId = matchedWo.dealId;
+          claimedDealIds.add(matchedWo.dealId);
+          cmd.state = 'CONFIRMED';
+          cmd.brokerResponseSummary = `Matched live working order ${matchedWo.dealId} after transport ambiguity`;
+          cmd.updatedAt = nowIso;
+          this.resolveAmbiguousIncident(cmd.commandId, nowIso);
+          this.store.appendAudit({
+            actor: 'OMS Reconciler',
+            domain: 'OMS',
+            environment,
+            action: 'ORDER_RECONCILED_FROM_UNKNOWN',
+            correlationId: cmd.correlationId,
+            summary: `${cmd.commandId} matched working order ${matchedWo.dealId}`,
+          });
+          anyChanged = true;
+        }
+      }
+    }
+
+    return anyChanged;
   }
 
   public refreshAccountMarkToMarket(): void {
@@ -668,6 +838,10 @@ export class RiskAndOmsEngine {
     const commandId = `cmd-${crypto.randomBytes(4).toString('hex')}`;
     const correlationId = `corr-${crypto.randomBytes(4).toString('hex')}`;
 
+    const roundedLimit = this.roundToTick(req.limitOrStopPrice, inst.spec.tickSize);
+    const roundedStop = this.roundToTick(req.stopLoss, inst.spec.tickSize);
+    const roundedTarget = this.roundToTick(req.takeProfit, inst.spec.tickSize);
+
     const command: OrderCommand = {
       commandId,
       correlationId,
@@ -688,8 +862,8 @@ export class RiskAndOmsEngine {
       size: req.requestedSize,
       requestedPrice: token.executablePrice,
       executedPrice: null,
-      stopLoss: req.stopLoss ?? null,
-      takeProfit: req.takeProfit ?? null,
+      stopLoss: roundedStop,
+      takeProfit: roundedTarget,
       riskApprovalId: approvalId,
       riskPolicyRevision: token.policyRevision,
       state: 'SUBMISSION_PENDING',
@@ -709,14 +883,15 @@ export class RiskAndOmsEngine {
         direction: req.direction,
         size: req.requestedSize,
         orderType: req.orderType,
-        level: req.orderType === 'MARKET' ? undefined : req.limitOrStopPrice,
-        stopLevel: req.stopLoss ?? null,
-        profitLevel: req.takeProfit ?? null,
+        level: req.orderType === 'MARKET' ? undefined : roundedLimit ?? undefined,
+        stopLevel: roundedStop,
+        profitLevel: roundedTarget,
       });
       command.dealReference = submitRes.dealReference;
       const confirm = await this.capitalAdapter.getConfirmation(
         req.environment,
-        submitRes.dealReference
+        submitRes.dealReference,
+        4
       );
 
       if (confirm.dealStatus === 'ACCEPTED') {
@@ -751,6 +926,14 @@ export class RiskAndOmsEngine {
         createdAt: new Date().toISOString(),
         resolvedAt: null,
       });
+
+      // Immediately perform read-only reconciliation so fills that already landed on Capital.com
+      // appear on the platform without waiting and auto-promote UNKNOWN -> RECONCILED.
+      try {
+        await this.reconcileBrokerState(req.environment);
+      } catch {
+        // Retain UNKNOWN state safely if broker REST is temporarily unreachable
+      }
     }
 
     command.updatedAt = new Date().toISOString();
@@ -789,36 +972,54 @@ export class RiskAndOmsEngine {
       throw new Error(`Capital.com ${cmd.environment} session required to reconcile order`);
     }
 
-    if (cmd.dealReference) {
-      const confirm = await this.capitalAdapter.getConfirmation(cmd.environment, cmd.dealReference);
-      if (confirm.dealStatus === 'ACCEPTED') {
-        cmd.dealId = confirm.affectedDeals?.[0]?.dealId ?? confirm.dealId ?? cmd.dealReference;
-        cmd.executedPrice = confirm.level ?? cmd.requestedPrice;
-        cmd.state = 'RECONCILED';
-        cmd.brokerResponseSummary = `Reconciled via GET /confirms/${cmd.dealReference}`;
-        await this.reconcileBrokerState(cmd.environment);
+    // Reconcile full live /accounts, /positions, /workingorders, and /confirms first
+    await this.reconcileBrokerState(cmd.environment);
+
+    // If still UNKNOWN after full broker state + /confirms + open position matching,
+    // verify explicitly before concluding no fill occurred on Capital.com
+    if (cmd.state === 'UNKNOWN') {
+      const nowIso = new Date().toISOString();
+      if (cmd.dealReference) {
+        try {
+          const confirm = await this.capitalAdapter.getConfirmation(
+            cmd.environment,
+            cmd.dealReference,
+            2
+          );
+          if (confirm.dealStatus === 'ACCEPTED') {
+            cmd.dealId = confirm.affectedDeals?.[0]?.dealId ?? confirm.dealId ?? cmd.dealReference;
+            cmd.executedPrice = confirm.level ?? cmd.requestedPrice;
+            cmd.state = cmd.orderType === 'MARKET' ? 'RECONCILED' : 'CONFIRMED';
+            cmd.brokerResponseSummary = `Reconciled via GET /confirms/${cmd.dealReference}`;
+            await this.reconcileBrokerState(cmd.environment);
+          } else {
+            cmd.state = 'REJECTED';
+            cmd.rejectReason = confirm.reason ?? 'Confirmed no fill on Capital.com';
+            cmd.brokerResponseSummary = `Reconciled as REJECTED via GET /confirms/${cmd.dealReference}`;
+          }
+        } catch {
+          cmd.state = 'REJECTED';
+          cmd.rejectReason = 'No confirmation or matching position/working order found on Capital.com';
+          cmd.brokerResponseSummary = 'Verified against live Capital.com /confirms, /positions & /workingorders';
+        }
       } else {
         cmd.state = 'REJECTED';
-        cmd.rejectReason = confirm.reason ?? 'Confirmed no fill on Capital.com';
-        cmd.brokerResponseSummary = `Reconciled as REJECTED via GET /confirms/${cmd.dealReference}`;
+        cmd.rejectReason = 'No dealReference returned and no matching open position or working order on Capital.com';
+        cmd.brokerResponseSummary = 'Verified against live Capital.com /positions & /workingorders';
       }
-    } else {
-      await this.reconcileBrokerState(cmd.environment);
-      cmd.state = 'REJECTED';
-      cmd.rejectReason = 'No dealReference returned prior to transport failure; verified via broker state';
-      cmd.brokerResponseSummary = 'Reconciled against live Capital.com /positions & /workingorders';
+      this.resolveAmbiguousIncident(cmd.commandId, nowIso);
+      cmd.updatedAt = nowIso;
+      this.store.appendAudit({
+        actor,
+        domain: 'OMS',
+        environment: cmd.environment,
+        action: 'ORDER_RECONCILED_FROM_UNKNOWN',
+        correlationId: cmd.correlationId,
+        summary: `${cmd.commandId} resolved from UNKNOWN -> ${cmd.state}`,
+      });
+      this.store.save();
     }
 
-    cmd.updatedAt = new Date().toISOString();
-    this.store.appendAudit({
-      actor,
-      domain: 'OMS',
-      environment: cmd.environment,
-      action: 'ORDER_RECONCILED_FROM_UNKNOWN',
-      correlationId: cmd.correlationId,
-      summary: `${cmd.commandId} resolved from UNKNOWN -> ${cmd.state}`,
-    });
-    this.store.save();
     return cmd;
   }
 
@@ -891,7 +1092,10 @@ export class RiskAndOmsEngine {
       throw new Error(`Capital.com ${pos.environment} session inactive — cannot amend position`);
     }
 
-    await this.capitalAdapter.amendPosition(pos.environment, pos.dealId, stopLoss, takeProfit);
+    const inst = this.store.state.instruments.find((i) => i.brokerEpic === pos.brokerEpic);
+    const roundedSl = this.roundToTick(stopLoss, inst?.spec.tickSize);
+    const roundedTp = this.roundToTick(takeProfit, inst?.spec.tickSize);
+    await this.capitalAdapter.amendPosition(pos.environment, pos.dealId, roundedSl, roundedTp);
     await this.reconcileBrokerState(pos.environment);
 
     this.store.appendAudit({
