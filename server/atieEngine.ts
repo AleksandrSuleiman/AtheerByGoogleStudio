@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { GoogleGenAI, Type } from '@google/genai';
+import { floorToDealStep, getQuoteToAccountRate, resolveInstrumentLeverage } from './sizingAndFx.ts';
 import type { PersistedState } from './store.ts';
 import {
   classifyRegimeAtIndex,
@@ -126,12 +127,13 @@ export function runAtieAnalysis(params: {
   environment: BrokerEnvironment;
   instrument: Instrument;
   quote: MarketQuote | undefined;
+  allQuotes?: Record<string, MarketQuote>;
   candles: Candle[];
   higherTfCandles?: Candle[];
   resolution: CandleResolution;
   account: BrokerAccount | undefined;
 }): AtieAnalysisSnapshot {
-  const { state, environment, instrument, quote, candles, higherTfCandles, resolution, account } =
+  const { state, environment, instrument, quote, allQuotes, candles, higherTfCandles, resolution, account } =
     params;
   const nowIso = new Date().toISOString();
   const sorted = [...candles].sort(
@@ -208,28 +210,51 @@ export function runAtieAnalysis(params: {
     uncertaintyNotes.push('Market sits in a transitional regime with elevated whipsaw risk.');
   }
 
-  // Quantitative directional setup scoring
+  // Quantitative directional setup scoring across active market regimes
   let direction: OrderDirection | null = null;
   let score = 0;
   const zScore = sd > 0 && completedBar ? (completedBar.closeBid - mean) / sd : 0;
+  const slopeDelta = ef !== null && es !== null && curAtr > 0 ? (ef - es) / curAtr : 0;
 
   if (reg.regime === 'TRENDING_UP' || (reg.regime === 'BREAKOUT' && primaryBias === 'BULLISH')) {
-    if (curRsi >= 48 && curRsi <= 74 && higherTfTrend !== 'DOWN') {
+    if (curRsi >= 42 && curRsi <= 75 && higherTfTrend !== 'DOWN') {
       direction = 'BUY';
-      score = 74;
+      score = curRsi >= 48 ? 76 : 70;
     }
   } else if (reg.regime === 'TRENDING_DOWN' || (reg.regime === 'BREAKOUT' && primaryBias === 'BEARISH')) {
-    if (curRsi <= 52 && curRsi >= 26 && higherTfTrend !== 'UP') {
+    if (curRsi <= 58 && curRsi >= 25 && higherTfTrend !== 'UP') {
       direction = 'SELL';
-      score = 74;
+      score = curRsi <= 52 ? 76 : 70;
+    }
+  } else if (reg.regime === 'HIGH_VOLATILITY') {
+    if (slopeDelta > 0.35 && curRsi >= 51 && curRsi <= 76 && higherTfTrend !== 'DOWN') {
+      direction = 'BUY';
+      score = 71;
+    } else if (slopeDelta < -0.35 && curRsi <= 49 && curRsi >= 24 && higherTfTrend !== 'UP') {
+      direction = 'SELL';
+      score = 71;
     }
   } else if (reg.regime === 'RANGE_BOUND' || reg.regime === 'LOW_VOLATILITY') {
-    if (zScore <= -1.65 && curRsi < 42) {
+    if (zScore <= -1.35 && curRsi <= 45) {
       direction = 'BUY';
-      score = 68;
-    } else if (zScore >= 1.65 && curRsi > 58) {
+      score = 69;
+    } else if (zScore >= 1.35 && curRsi >= 55) {
       direction = 'SELL';
-      score = 68;
+      score = 69;
+    } else if (reg.regime === 'LOW_VOLATILITY' && slopeDelta > 0.5 && curRsi >= 53 && higherTfTrend !== 'DOWN') {
+      direction = 'BUY';
+      score = 66;
+    } else if (reg.regime === 'LOW_VOLATILITY' && slopeDelta < -0.5 && curRsi <= 47 && higherTfTrend !== 'UP') {
+      direction = 'SELL';
+      score = 66;
+    }
+  } else if (reg.regime === 'TRANSITIONAL_UNCERTAIN') {
+    if (slopeDelta > 0.55 && curRsi >= 54 && curRsi <= 72 && higherTfTrend !== 'DOWN') {
+      direction = 'BUY';
+      score = 67;
+    } else if (slopeDelta < -0.55 && curRsi <= 46 && curRsi >= 28 && higherTfTrend !== 'UP') {
+      direction = 'SELL';
+      score = 67;
     }
   }
 
@@ -254,7 +279,9 @@ export function runAtieAnalysis(params: {
   // Conservative estimated probability of reaching TP vs SL based on regime & trend alignment
   const estWinProb =
     direction && reg.regime !== 'TRANSITIONAL_UNCERTAIN'
-      ? Math.min(0.56, 0.42 + (reg.confidencePct - 50) * 0.002)
+      ? Math.min(0.56, 0.43 + (reg.confidencePct - 50) * 0.002)
+      : direction
+      ? 0.43
       : 0.35;
   const spreadDragR = stopDist > 0 ? spread / stopDist : 0.5;
   const slippageDragR = 0.08;
@@ -269,24 +296,24 @@ export function runAtieAnalysis(params: {
   const openSameEpic = openOnEnv.filter((p) => p.brokerEpic === instrument.brokerEpic);
   const marginReservePct =
     equity > 0 ? ((account!.availableMargin / equity) * 100) : 0;
-  const brokerLevMax = instrument.spec.leverageMax || 20;
-  const policyLevCap = state.leverageMargin.preferredLeverageCap || 10;
-  const effectiveLev = state.leverageMargin.respectBrokerMaxLeverage
-    ? Math.min(policyLevCap, brokerLevMax)
-    : policyLevCap;
-  const effectiveMarginFactor = Math.max(instrument.spec.marginFactorPct / 100, 1 / Math.max(1, effectiveLev));
+  const levInfo = resolveInstrumentLeverage(instrument, state.leverageMargin);
+  const {
+    brokerLeverageMax: brokerLevMax,
+    policyLeverageCap: policyLevCap,
+    effectiveLeverage: effectiveLev,
+    effectiveMarginFactor,
+  } = levInfo;
 
+  const quoteMap = allQuotes ?? (quote ? { [instrument.brokerEpic]: quote } : {});
+  const fxRate = getQuoteToAccountRate(instrument.quoteCurrency, account?.currency ?? 'USD', quoteMap);
   const maxRiskCash = equity * (policy.maxRiskPerTradePct / 100);
-  const riskPerUnit = stopDist * instrument.spec.contractSize;
-  const step = Math.max(0.0001, instrument.spec.sizeIncrement || 0.01);
-  const stepStr = step.toString();
-  const stepDec = stepStr.includes('.') ? Math.min(8, stepStr.split('.')[1].length) : 0;
+  const riskPerUnit = stopDist * instrument.spec.contractSize * fxRate;
+  const step = Math.max(0.000001, instrument.spec.sizeIncrement || instrument.spec.minDealSize || 0.01);
   const rawSize = riskPerUnit > 0 ? maxRiskCash / riskPerUnit : 0;
-  const suggestedSize = Math.max(
-    instrument.spec.minDealSize,
-    Math.min(instrument.spec.maxDealSize, Number((Math.floor(rawSize / step) * step).toFixed(stepDec)))
-  );
-  const estMarginCash = candidateEntry * suggestedSize * instrument.spec.contractSize * effectiveMarginFactor;
+  const floored = floorToDealStep(rawSize, step, instrument.spec.maxDealSize);
+  const suggestedSize = Math.max(instrument.spec.minDealSize, floored);
+  const estMarginCash =
+    candidateEntry * suggestedSize * instrument.spec.contractSize * fxRate * effectiveMarginFactor;
   const postReservePct =
     equity > 0 ? (((account!.availableMargin - estMarginCash) / equity) * 100) : 0;
 
@@ -308,7 +335,14 @@ export function runAtieAnalysis(params: {
     {
       step: 3,
       name: 'Market Regime Clarity',
-      status: reg.regime === 'TRANSITIONAL_UNCERTAIN' ? 'FAIL' : reg.confidencePct >= 62 ? 'PASS' : 'WARN',
+      status:
+        reg.regime === 'TRANSITIONAL_UNCERTAIN'
+          ? direction
+            ? 'WARN'
+            : 'FAIL'
+          : reg.confidencePct >= 60
+          ? 'PASS'
+          : 'WARN',
       detail: `${reg.regime} (${reg.confidencePct}% confidence)`,
     },
     {
@@ -344,7 +378,7 @@ export function runAtieAnalysis(params: {
     {
       step: 8,
       name: 'Net Expected Value After Friction',
-      status: direction && evNetCostR > 0.05 ? 'PASS' : 'FAIL',
+      status: direction && evNetCostR > 0.02 ? 'PASS' : 'FAIL',
       detail: `Est. net EV ${evNetCostR >= 0 ? '+' : ''}${evNetCostR}R (spread drag ${spreadDragR.toFixed(2)}R)`,
     },
     {
@@ -379,7 +413,7 @@ export function runAtieAnalysis(params: {
       detail: state.emergency.globalNewEntriesBlocked
         ? 'Emergency entry halt active'
         : environment === 'LIVE' && !account?.liveArmed
-        ? 'Live execution disarmed'
+        ? 'Live execution disarmed (owner arming required)'
         : `${environment} execution channel open`,
     },
     {

@@ -77,13 +77,16 @@ export function StrategiesView() {
     .map((i) => i.brokerEpic)
     .filter((epic) => !activeEpics.includes(epic));
 
+  const liveAcc = snapshot.accounts.find((a) => a.environment === 'LIVE');
+  const liveNeedsArming = env === 'LIVE' && !liveAcc?.liveArmed;
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-xl font-bold">Strategy Catalog & Compatibility</h1>
+          <h1 className="font-display text-xl font-bold">Automated & Manual Trading Strategies</h1>
           <p className="text-xs text-[var(--text-secondary)]">
-            Owner-customizable strategy parameters, multi-asset epic assignment, certification gates, and {env} runtime arming.
+            Owner-customizable strategy parameters, Capital.com CFD assignment, certification gates, and {env} runtime arming.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -107,6 +110,26 @@ export function StrategiesView() {
           </button>
         </div>
       </div>
+
+      {liveNeedsArming && (
+        <div className="bg-[var(--bg-surface)] border border-[var(--warning)]/50 rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div>
+            <div className="font-semibold text-[var(--warning)]">
+              LIVE Environment Disarmed — Owner Activation Required
+            </div>
+            <div className="text-[var(--text-secondary)] mt-0.5">
+              All Capital.com CFD strategies are armed for LIVE, and LIVE automated trading policy is enabled. Complete owner confirmation ("ARM LIVE EXECUTION") in Demo / Live Selector to route live orders.
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setScreen('environment_selector')}
+            className="px-3.5 py-2 rounded-md font-semibold bg-[var(--live-crimson)] text-white shrink-0"
+          >
+            Arm LIVE Execution
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div className="lg:col-span-5 space-y-2.5 max-h-[760px] overflow-y-auto pr-1">

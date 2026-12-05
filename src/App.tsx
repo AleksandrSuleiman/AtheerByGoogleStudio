@@ -36,7 +36,6 @@ import {
 } from './views/TradingViews.tsx';
 import {
   AdvancedChartingView,
-  InstrumentExplorerView,
   MarketWatchView,
   OverviewView,
   WorkspaceManagerView,
@@ -70,9 +69,6 @@ function WorkstationRouter() {
         return <DragDockWorkspace startInEditMode={true} />;
       case 'market_watch':
         return <MarketWatchView />;
-      case 'instrument_explorer':
-      case 'instrument_detail':
-        return <InstrumentExplorerView />;
       case 'charting':
         return <AdvancedChartingView />;
       case 'workspace_manager':

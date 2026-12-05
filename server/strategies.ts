@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { floorToDealStep } from './sizingAndFx.ts';
 import type {
   BacktestResult,
   BacktestTrade,
@@ -908,14 +909,8 @@ export function runDeterministicBacktest(
         const riskCash = equity * (riskPerTradePct / 100);
         const riskPerUnit = stopDist * instrument.spec.contractSize;
         const rawSize = riskPerUnit > 0 ? riskCash / riskPerUnit : 0;
-        const step = Math.max(0.0001, instrument.spec.sizeIncrement || 0.01);
-        const stepStr = step.toString();
-        const stepDecimals = stepStr.includes('.') ? Math.min(8, stepStr.split('.')[1].length) : 0;
-        const flooredSize = Math.floor(rawSize / step) * step;
-        const size = Math.min(
-          instrument.spec.maxDealSize,
-          Number(flooredSize.toFixed(stepDecimals))
-        );
+        const step = Math.max(0.000001, instrument.spec.sizeIncrement || instrument.spec.minDealSize || 0.01);
+        const size = floorToDealStep(rawSize, step, instrument.spec.maxDealSize);
 
         if (size >= instrument.spec.minDealSize) {
           const reg = classifyRegimeAtIndex(candles, emaFast, emaSlow, atr, sma, std, i - 1);

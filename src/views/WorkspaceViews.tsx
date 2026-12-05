@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Copy, ExternalLink, RefreshCw, Search, Star } from 'lucide-react';
+import { Copy, RefreshCw, Search, Star } from 'lucide-react';
 import { CandlestickChart } from '../components/CandlestickChart.tsx';
 import { useTrading } from '../context/TradingContext.tsx';
 import { api } from '../services/apiClient.ts';
-import type { AssetClass, ContractType } from '../types/trading.ts';
+import type { AssetClass } from '../types/trading.ts';
 
 export function OverviewView() {
   const { snapshot, selectedEpic, setScreen, setSelectedEpic, runAction } = useTrading();
@@ -151,7 +151,7 @@ export function OverviewView() {
                 {watchInstruments.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="py-8 text-center text-[var(--text-muted)]">
-                      No watchlist instruments loaded yet. Connect Capital.com API or sync the market catalogue.
+                      No watchlist CFDs loaded yet. Connect Capital.com API or sync Capital.com CFDs.
                     </td>
                   </tr>
                 ) : (
@@ -295,19 +295,18 @@ export function OverviewView() {
   );
 }
 
-type CatalogCategory = 'ALL' | 'CFD' | AssetClass;
+type CfdCategory = 'ALL' | AssetClass;
 
-const ASSET_CATEGORY_TABS: Array<{ id: CatalogCategory; label: string }> = [
-  { id: 'ALL', label: 'All Assets' },
-  { id: 'CFD', label: 'CFDs' },
-  { id: 'COMMODITY', label: 'Commodities' },
-  { id: 'CRYPTO', label: 'Crypto' },
-  { id: 'INTEREST_RATE', label: 'Interest Rates' },
-  { id: 'CURRENCY', label: 'Currencies' },
-  { id: 'INDEX', label: 'Indices' },
-  { id: 'EQUITY', label: 'Shares' },
-  { id: 'BOND', label: 'Bonds' },
-  { id: 'ETF', label: 'ETFs' },
+const CFD_CATEGORY_TABS: Array<{ id: CfdCategory; label: string }> = [
+  { id: 'ALL', label: 'All CFDs' },
+  { id: 'COMMODITY', label: 'Commodity CFDs' },
+  { id: 'CRYPTO', label: 'Crypto CFDs' },
+  { id: 'INTEREST_RATE', label: 'Interest Rate CFDs' },
+  { id: 'CURRENCY', label: 'Currency CFDs' },
+  { id: 'INDEX', label: 'Index CFDs' },
+  { id: 'EQUITY', label: 'Share CFDs' },
+  { id: 'BOND', label: 'Bond CFDs' },
+  { id: 'ETF', label: 'ETF CFDs' },
 ];
 
 function formatAssetClassLabel(assetClass: AssetClass): string {
@@ -332,22 +331,23 @@ function formatAssetClassLabel(assetClass: AssetClass): string {
 }
 
 export function MarketWatchView() {
-  const { snapshot, selectedEpic, setSelectedEpic, setScreen, runAction, safeCopyText } = useTrading();
+  const {
+    snapshot,
+    selectedEpic,
+    setSelectedEpic,
+    setScreen,
+    setCommandPaletteOpen,
+    runAction,
+    safeCopyText,
+  } = useTrading();
   const [filter, setFilter] = useState<'ALL' | 'WATCHLIST'>('ALL');
-  const [category, setCategory] = useState<CatalogCategory>('ALL');
+  const [category, setCategory] = useState<CfdCategory>('ALL');
   const [search, setSearch] = useState('');
 
   const counts = useMemo(() => {
     const instruments = snapshot?.instruments ?? [];
-    const map: Record<string, number> = { ALL: instruments.length, CFD: 0 };
+    const map: Record<string, number> = { ALL: instruments.length };
     for (const inst of instruments) {
-      if (
-        inst.contractType === 'CFD' ||
-        inst.contractType === 'ROLLING_CASH' ||
-        inst.contractType === 'DATED_CFD'
-      ) {
-        map.CFD = (map.CFD || 0) + 1;
-      }
       map[inst.assetClass] = (map[inst.assetClass] || 0) + 1;
     }
     return map;
@@ -357,15 +357,7 @@ export function MarketWatchView() {
 
   const rows = snapshot.instruments.filter((inst) => {
     if (filter === 'WATCHLIST' && !inst.inWatchlist) return false;
-    if (category === 'CFD') {
-      if (
-        inst.contractType !== 'CFD' &&
-        inst.contractType !== 'ROLLING_CASH' &&
-        inst.contractType !== 'DATED_CFD'
-      ) {
-        return false;
-      }
-    } else if (category !== 'ALL' && inst.assetClass !== category) {
+    if (category !== 'ALL' && inst.assetClass !== category) {
       return false;
     }
     const q = search.trim().toLowerCase();
@@ -384,19 +376,27 @@ export function MarketWatchView() {
       const q = snapshot.quotes[i.brokerEpic];
       return `${i.brokerEpic},"${i.displayName}",${i.assetClass},"${formatAssetClassLabel(i.assetClass)}",${i.contractType},Capital.com,${q?.bid ?? ''},${q?.ask ?? ''},${q?.spread ?? ''},${i.marketStatus}`;
     });
-    safeCopyText('Market Watch CSV', [header, ...lines].join('\n'));
+    safeCopyText('Capital.com CFDs CSV', [header, ...lines].join('\n'));
   };
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-xl font-bold">Market Watch</h1>
+          <h1 className="font-display text-xl font-bold">Capital.com CFDs — Market Watch</h1>
           <p className="text-xs text-[var(--text-secondary)]">
-            Exclusive Capital.com live bid/ask quotes across {rows.length} of {snapshot.instruments.length} markets.
+            Exclusive Capital.com CFD bid/ask quotes across {rows.length} of {snapshot.instruments.length} live CFD instruments.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCommandPaletteOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--accent-teal)] text-[var(--accent-teal)] bg-[var(--bg-surface)] hover:bg-[var(--accent-teal)]/10"
+          >
+            <Search className="w-3.5 h-3.5" />
+            Search Full Index
+          </button>
           <button
             type="button"
             onClick={exportCsv}
@@ -409,14 +409,14 @@ export function MarketWatchView() {
             type="button"
             onClick={() =>
               runAction(
-                () => api.syncInstruments(search.trim() || undefined, category),
-                'Refreshed Capital.com market catalogue'
+                () => api.syncInstruments(search.trim() || undefined, category === 'ALL' ? 'CFD' : category),
+                'Refreshed Capital.com CFDs'
               )
             }
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-[var(--accent-gold)] text-[var(--accent-gold-fg)]"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            Sync Catalogue
+            Sync Capital.com CFDs
           </button>
         </div>
       </div>
@@ -433,7 +433,7 @@ export function MarketWatchView() {
                   : 'text-[var(--text-secondary)]'
               }`}
             >
-              All Markets ({snapshot.instruments.length})
+              All CFDs ({snapshot.instruments.length})
             </button>
             <button
               type="button"
@@ -454,14 +454,14 @@ export function MarketWatchView() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter epic, name, or asset class..."
+              placeholder="Filter CFD epic, name, or asset class..."
               className="w-full pl-8 pr-3 py-1.5 text-xs rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] outline-none focus:border-[var(--accent-teal)]"
             />
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--border-subtle)]/60">
-          {ASSET_CATEGORY_TABS.map((tab) => {
+          {CFD_CATEGORY_TABS.map((tab) => {
             const count = counts[tab.id] ?? 0;
             const active = category === tab.id;
             return (
@@ -504,7 +504,7 @@ export function MarketWatchView() {
               {rows.length === 0 ? (
                 <tr>
                   <td colSpan={11} className="py-10 text-center text-[var(--text-muted)]">
-                    No Capital.com markets match the current filter. Connect API Vault and click Sync Catalogue to load real instruments.
+                    No Capital.com CFDs match the current filter. Connect API Vault and click Sync Capital.com CFDs to load real CFD markets.
                   </td>
                 </tr>
               ) : (
@@ -539,7 +539,7 @@ export function MarketWatchView() {
                         {q?.spread ?? '—'}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[11px]">
-                        {inst.spec.leverageMax}x ({inst.spec.marginFactorPct.toFixed(1)}%)
+                        {inst.spec.leverageMax}:1 ({inst.spec.marginFactorPct.toFixed(2)}%)
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[11px] text-[var(--text-secondary)]">
                         {q?.lastTradedVolume != null ? q.lastTradedVolume : '—'}
@@ -596,369 +596,8 @@ export function MarketWatchView() {
   );
 }
 
-export function InstrumentExplorerView() {
-  const { snapshot, selectedEpic, setSelectedEpic, setScreen, runAction } = useTrading();
-  const [assetFilter, setAssetFilter] = useState<CatalogCategory>('ALL');
-  const [contractFilter, setContractFilter] = useState<'ALL' | ContractType>('ALL');
-  const [query, setQuery] = useState('');
-
-  const counts = useMemo(() => {
-    const instruments = snapshot?.instruments ?? [];
-    const map: Record<string, number> = { ALL: instruments.length, CFD: 0 };
-    for (const inst of instruments) {
-      if (
-        inst.contractType === 'CFD' ||
-        inst.contractType === 'ROLLING_CASH' ||
-        inst.contractType === 'DATED_CFD'
-      ) {
-        map.CFD = (map.CFD || 0) + 1;
-      }
-      map[inst.assetClass] = (map[inst.assetClass] || 0) + 1;
-    }
-    return map;
-  }, [snapshot?.instruments]);
-
-  if (!snapshot) return null;
-
-  const filtered = snapshot.instruments.filter((inst) => {
-    if (assetFilter === 'CFD') {
-      if (
-        inst.contractType !== 'CFD' &&
-        inst.contractType !== 'ROLLING_CASH' &&
-        inst.contractType !== 'DATED_CFD'
-      ) {
-        return false;
-      }
-    } else if (assetFilter !== 'ALL' && inst.assetClass !== assetFilter) {
-      return false;
-    }
-    if (contractFilter !== 'ALL' && inst.contractType !== contractFilter) return false;
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      inst.brokerEpic.toLowerCase().includes(q) ||
-      inst.displayName.toLowerCase().includes(q) ||
-      inst.underlyingKind.toLowerCase().includes(q) ||
-      formatAssetClassLabel(inst.assetClass).toLowerCase().includes(q) ||
-      (inst.brokerCategory ?? '').toLowerCase().includes(q)
-    );
-  });
-
-  const inspected =
-    filtered.find((i) => i.brokerEpic === selectedEpic) ??
-    filtered[0] ??
-    snapshot.instruments.find((i) => i.brokerEpic === selectedEpic) ??
-    snapshot.instruments[0];
-  const inspectedQuote = inspected ? snapshot.quotes[inspected.brokerEpic] : undefined;
-  const eligibilities = snapshot.strategyEligibilities.filter(
-    (e) => e.instrumentId === inspected?.instrumentId
-  );
-
-  const triggerSync = (searchOverride?: string) => {
-    const term = searchOverride !== undefined ? searchOverride : query.trim();
-    runAction(
-      () => api.syncInstruments(term || undefined, term ? undefined : assetFilter),
-      term ? `Searched Capital.com for "${term}"` : 'Synced multi-asset Capital.com catalogue'
-    );
-  };
-
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-xl font-bold">Capital.com Multi-Asset Instrument Catalogue</h1>
-          <p className="text-xs text-[var(--text-secondary)]">
-            Exclusive Capital.com CFDs across Commodities, Crypto, Interest Rates, Currencies, Indices, Shares, Bonds, and ETFs ({snapshot.instruments.length} live instruments).
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => triggerSync('')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-[var(--accent-gold)] text-[var(--accent-gold-fg)]"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Sync Full Catalogue
-          </button>
-        </div>
-      </div>
-
-      {/* Category Strip covering CFDs, Commodities, Crypto, Interest Rates, Currencies, Indices, Shares, Bonds, ETFs */}
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3 space-y-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {ASSET_CATEGORY_TABS.map((tab) => {
-            const count = counts[tab.id] ?? 0;
-            const active = assetFilter === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setAssetFilter(tab.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded border transition-colors ${
-                  active
-                    ? 'bg-[var(--bg-surface-elevated)] border-[var(--accent-gold)] text-[var(--accent-gold)]'
-                    : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {tab.label} <span className="font-mono text-[11px] opacity-75">({count})</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Multi-Axis Search & Contract Type Filter */}
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border-subtle)]/60">
-          <div className="relative flex-1 min-w-56">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && query.trim()) {
-                  triggerSync(query.trim());
-                }
-              }}
-              placeholder="Search epic or query Capital.com live (e.g. GOLD, BTCUSD, EURIBOR, TREASURY, US500, AAPL)..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] outline-none focus:border-[var(--accent-teal)]"
-            />
-          </div>
-          <button
-            type="button"
-            disabled={!query.trim()}
-            onClick={() => triggerSync(query.trim())}
-            className="px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--accent-teal)] text-[var(--accent-teal)] disabled:opacity-40"
-          >
-            Search Capital.com Live
-          </button>
-          <select
-            value={contractFilter}
-            onChange={(e) => setContractFilter(e.target.value as 'ALL' | ContractType)}
-            className="px-3 py-1.5 text-xs rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]"
-          >
-            <option value="ALL">All Wrappers ({snapshot.instruments.length})</option>
-            <option value="CFD">CFD Derivatives</option>
-            <option value="ROLLING_CASH">Rolling Cash FX CFDs</option>
-            <option value="DATED_CFD">Dated CFDs</option>
-          </select>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        <div className="lg:col-span-7 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg overflow-hidden">
-          <div className="max-h-[600px] overflow-y-auto">
-            <table className="w-full text-xs">
-              <thead className="sticky top-0 z-10">
-                <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-left">
-                  <th className="py-2.5 px-3 font-medium">Instrument</th>
-                  <th className="py-2.5 px-3 font-medium">Category</th>
-                  <th className="py-2.5 px-3 font-medium">Wrapper</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Bid / Ask</th>
-                  <th className="py-2.5 px-3 font-medium">Eligibility</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-10 px-4 text-center text-[var(--text-muted)] space-y-2">
-                      <div>
-                        No loaded Capital.com instruments match this filter.
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => triggerSync(query.trim())}
-                        className="px-3 py-1.5 text-xs font-medium rounded border border-[var(--accent-gold)] text-[var(--accent-gold)]"
-                      >
-                        Query Capital.com Catalogue Now
-                      </button>
-                    </td>
-                  </tr>
-                ) : (
-                  filtered.map((inst) => {
-                    const q = snapshot.quotes[inst.brokerEpic];
-                    const isSel = inspected?.instrumentId === inst.instrumentId;
-                    return (
-                      <tr
-                        key={inst.instrumentId}
-                        onClick={() => setSelectedEpic(inst.brokerEpic)}
-                        className={`cursor-pointer border-b border-[var(--border-subtle)]/50 ${
-                          isSel
-                            ? 'bg-[var(--bg-surface-elevated)]'
-                            : 'hover:bg-[var(--bg-surface-elevated)]/60'
-                        }`}
-                      >
-                        <td className="py-2.5 px-3">
-                          <div className="font-semibold">{inst.displayName}</div>
-                          <div className="text-[11px] font-mono text-[var(--text-muted)]">
-                            {inst.brokerEpic} · {inst.underlyingKind}
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 text-[11px]">
-                          <span className="font-medium text-[var(--text-primary)]">
-                            {formatAssetClassLabel(inst.assetClass)}
-                          </span>
-                          {inst.brokerCategory && (
-                            <div className="text-[10px] text-[var(--text-muted)]">
-                              {inst.brokerCategory}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-[11px]">{inst.contractType}</td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                          {q ? `${q.bid} / ${q.ask}` : '—'}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-[11px]">
-                          <span
-                            className={
-                              inst.accountEligibility === 'ELIGIBLE'
-                                ? 'text-[var(--positive)]'
-                                : 'text-[var(--warning)]'
-                            }
-                          >
-                            {inst.accountEligibility}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {inspected && (
-          <div className="lg:col-span-5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4 space-y-4">
-            <div className="flex items-start justify-between border-b border-[var(--border-subtle)] pb-3">
-              <div>
-                <div className="text-xs font-mono text-[var(--accent-teal)]">
-                  {inspected.brokerEpic} · Capital.com Exclusive
-                </div>
-                <h2 className="font-display text-lg font-bold">{inspected.displayName}</h2>
-                <div className="text-xs text-[var(--text-muted)]">
-                  {formatAssetClassLabel(inspected.assetClass)} ({inspected.assetClass}) · {inspected.contractType}
-                </div>
-              </div>
-              {inspectedQuote && (
-                <div className="text-right font-mono tabular-nums">
-                  <div className="text-sm font-bold">{inspectedQuote.bid} / {inspectedQuote.ask}</div>
-                  <div className="text-[11px] text-[var(--text-muted)]">{inspectedQuote.source}</div>
-                </div>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5 text-xs font-mono tabular-nums">
-              <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
-                <div className="text-[11px] text-[var(--text-muted)]">Broker Category / Type</div>
-                <div className="mt-0.5 truncate">
-                  {inspected.brokerCategory || formatAssetClassLabel(inspected.assetClass)}
-                  {inspected.instrumentTypeRaw ? ` (${inspected.instrumentTypeRaw})` : ''}
-                </div>
-              </div>
-              <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
-                <div className="text-[11px] text-[var(--text-muted)]">Tick / Contract Size</div>
-                <div className="mt-0.5">
-                  {inspected.spec.tickSize} / {inspected.spec.contractSize}
-                </div>
-              </div>
-              <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
-                <div className="text-[11px] text-[var(--text-muted)]">Min / Max Size</div>
-                <div className="mt-0.5">
-                  {inspected.spec.minDealSize} – {inspected.spec.maxDealSize}
-                </div>
-              </div>
-              <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
-                <div className="text-[11px] text-[var(--text-muted)]">Max Leverage / Margin</div>
-                <div className="mt-0.5">
-                  {inspected.spec.leverageMax}x ({inspected.spec.marginFactorPct}%)
-                </div>
-              </div>
-              <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
-                <div className="text-[11px] text-[var(--text-muted)]">Overnight Fee (L / S)</div>
-                <div className="mt-0.5">
-                  {inspected.spec.overnightFeeLongPct}% / {inspected.spec.overnightFeeShortPct}%
-                </div>
-              </div>
-              <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
-                <div className="text-[11px] text-[var(--text-muted)]">Min Stop / Volume</div>
-                <div className="mt-0.5">
-                  {inspected.spec.minStopDistancePct}% ·{' '}
-                  {inspectedQuote?.lastTradedVolume != null
-                    ? `${inspectedQuote.lastTradedVolume} (${inspectedQuote.volumeSemantics})`
-                    : inspectedQuote?.volumeSemantics ?? 'UNAVAILABLE'}
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-semibold">Strategy Compatibility Matrix</div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    runAction(
-                      () => api.getInstrumentDetails(inspected.brokerEpic),
-                      `Verified live Capital.com dealing rules for ${inspected.brokerEpic}`
-                    )
-                  }
-                  className="text-[11px] text-[var(--accent-teal)] hover:underline"
-                >
-                  Verify Live Spec
-                </button>
-              </div>
-              {eligibilities.map((el) => (
-                <div
-                  key={el.strategyId}
-                  className="flex items-center justify-between text-xs p-2 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]"
-                >
-                  <div>
-                    <div className="font-mono text-[11px]">{el.strategyId}</div>
-                    <div className="text-[11px] text-[var(--text-muted)]">{el.reasons[0]}</div>
-                  </div>
-                  <span
-                    className={`font-mono text-[11px] font-semibold ${
-                      el.result === 'ELIGIBLE'
-                        ? 'text-[var(--positive)]'
-                        : el.result === 'UNKNOWN'
-                        ? 'text-[var(--warning)]'
-                        : 'text-[var(--negative)]'
-                    }`}
-                  >
-                    {el.result}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            <div className="flex gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => runAction(() => api.toggleWatchlist(inspected.instrumentId), 'Updated watchlist')}
-                className="flex-1 py-2 text-xs font-medium rounded-md border border-[var(--border-subtle)] hover:border-[var(--accent-gold)]"
-              >
-                {inspected.inWatchlist ? 'Remove Watchlist' : 'Add to Watchlist'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedEpic(inspected.brokerEpic);
-                  setScreen('order_entry');
-                }}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold rounded-md bg-[var(--accent-gold)] text-[var(--accent-gold-fg)]"
-              >
-                Trade {inspected.brokerEpic}
-                <ExternalLink className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
 export function AdvancedChartingView() {
-  const { snapshot, selectedEpic, setSelectedEpic, setScreen } = useTrading();
+  const { snapshot, selectedEpic, setSelectedEpic, setScreen, setCommandPaletteOpen } = useTrading();
   if (!snapshot) return null;
 
   return (
@@ -970,7 +609,15 @@ export function AdvancedChartingView() {
             Side-explicit Bid/Ask candlesticks, indicator studies, and broker position overlays.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCommandPaletteOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--accent-teal)] text-[var(--accent-teal)] bg-[var(--bg-surface)] hover:bg-[var(--accent-teal)]/10"
+          >
+            <Search className="w-3.5 h-3.5" />
+            Search CFDs
+          </button>
           {snapshot.instruments.length > 0 ? (
             <select
               value={selectedEpic}

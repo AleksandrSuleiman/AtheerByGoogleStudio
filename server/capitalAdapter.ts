@@ -1,6 +1,7 @@
 import WebSocket from 'ws';
 import type {
   AssetClass,
+  BrokerAccountPreferences,
   BrokerEnvironment,
   BrokerSubAccount,
   Candle,
@@ -94,6 +95,7 @@ interface RawCapitalMarketDetail {
     name?: string;
     symbol?: string;
     type?: string;
+    currency?: string;
     lotSize?: number;
     marginFactor?: number;
     marginFactorUnit?: string;
@@ -258,29 +260,128 @@ function mapCapitalAssetClass(
   };
 }
 
-function defaultLeverageForAssetClass(assetClass: AssetClass, epic: string): {
+export function isCapitalCfdInstrument(
+  rawType: string | undefined,
+  navCategory?: string,
+  instrumentName?: string
+): boolean {
+  const upper = (rawType ?? '').toUpperCase();
+  const navLower = (navCategory ?? '').toLowerCase();
+  const nameLower = (instrumentName ?? '').toLowerCase();
+
+  // Reject non-CFD physical / share-dealing / cash spot equity wrappers if Capital.com returns any
+  if (
+    upper.includes('SHARE_DEALING') ||
+    upper.includes('SHARES_CASH') ||
+    upper.includes('PHYSICAL') ||
+    upper.includes('STOCK_DEALING') ||
+    navLower.includes('share dealing') ||
+    navLower.includes('physical') ||
+    nameLower.includes('(share dealing)')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function categoryKeysForAssetClass(assetClass: AssetClass): string[] {
+  switch (assetClass) {
+    case 'CURRENCY':
+      return ['CURRENCIES'];
+    case 'INDEX':
+      return ['INDICES'];
+    case 'COMMODITY':
+      return ['COMMODITIES'];
+    case 'CRYPTO':
+      return ['CRYPTOCURRENCIES', 'CRYPTO'];
+    case 'EQUITY':
+    case 'ETF':
+      return ['SHARES'];
+    case 'BOND':
+      return ['BONDS', 'INDICES'];
+    case 'INTEREST_RATE':
+      return ['INTEREST_RATES', 'BONDS'];
+  }
+}
+
+export function inferQuoteCurrency(
+  epic: string,
+  assetClass: AssetClass,
+  rawCurrency?: string
+): string {
+  if (rawCurrency && /^[A-Za-z]{3}$/.test(rawCurrency.trim())) {
+    return rawCurrency.trim().toUpperCase();
+  }
+  const upper = epic.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if ((assetClass === 'CURRENCY' || assetClass === 'CRYPTO') && upper.length === 6) {
+    return upper.slice(3, 6);
+  }
+  if (assetClass === 'INDEX') {
+    if (/^(DE40|FR40|EU50|ES35|IT40|NL25)/.test(upper)) return 'EUR';
+    if (/^UK100/.test(upper)) return 'GBP';
+    if (/^JP225/.test(upper)) return 'JPY';
+    if (/^CH20/.test(upper)) return 'CHF';
+    if (/^AU200/.test(upper)) return 'AUD';
+    if (/^HK50/.test(upper)) return 'HKD';
+  }
+  return 'USD';
+}
+
+function defaultDealingRulesForAssetClass(
+  assetClass: AssetClass,
+  epic: string
+): { minDealSize: number; maxDealSize: number; sizeIncrement: number } {
+  const upper = epic.toUpperCase();
+  switch (assetClass) {
+    case 'CRYPTO':
+      if (upper.startsWith('BTC') || upper.startsWith('ETH')) {
+        return { minDealSize: 0.0001, maxDealSize: 500, sizeIncrement: 0.0001 };
+      }
+      return { minDealSize: 0.01, maxDealSize: 10_000, sizeIncrement: 0.01 };
+    case 'CURRENCY':
+      return { minDealSize: 100, maxDealSize: 5_000_000, sizeIncrement: 100 };
+    case 'COMMODITY':
+      if (upper.includes('GOLD')) {
+        return { minDealSize: 0.01, maxDealSize: 2_000, sizeIncrement: 0.01 };
+      }
+      return { minDealSize: 0.1, maxDealSize: 5_000, sizeIncrement: 0.1 };
+    case 'INDEX':
+      return { minDealSize: 0.1, maxDealSize: 5_000, sizeIncrement: 0.1 };
+    case 'EQUITY':
+    case 'ETF':
+      return { minDealSize: 0.1, maxDealSize: 50_000, sizeIncrement: 0.1 };
+    case 'BOND':
+    case 'INTEREST_RATE':
+      return { minDealSize: 0.1, maxDealSize: 5_000, sizeIncrement: 0.1 };
+  }
+}
+
+export function defaultLeverageForAssetClass(
+  assetClass: AssetClass,
+  _epic: string,
+  accountPrefLev?: number | null
+): {
   leverageMax: number;
   marginFactorPct: number;
 } {
-  const upperEpic = epic.toUpperCase();
+  if (typeof accountPrefLev === 'number' && accountPrefLev >= 1) {
+    return {
+      leverageMax: Number(accountPrefLev.toFixed(2)),
+      marginFactorPct: Number((100 / accountPrefLev).toFixed(4)),
+    };
+  }
   switch (assetClass) {
     case 'CRYPTO':
-      return { leverageMax: 2, marginFactorPct: 50 };
+      return { leverageMax: 20, marginFactorPct: 5 };
     case 'EQUITY':
     case 'ETF':
-      return { leverageMax: 5, marginFactorPct: 20 };
+      return { leverageMax: 20, marginFactorPct: 5 };
+    case 'CURRENCY':
+    case 'INDEX':
+    case 'COMMODITY':
     case 'BOND':
     case 'INTEREST_RATE':
-      return { leverageMax: 5, marginFactorPct: 20 };
-    case 'CURRENCY':
-      return { leverageMax: 30, marginFactorPct: 3.3333 };
-    case 'COMMODITY':
-      if (upperEpic.includes('OIL') || upperEpic.includes('GAS') || upperEpic.includes('SILVER')) {
-        return { leverageMax: 10, marginFactorPct: 10 };
-      }
-      return { leverageMax: 20, marginFactorPct: 5 };
-    case 'INDEX':
-      return { leverageMax: 20, marginFactorPct: 5 };
+      return { leverageMax: 200, marginFactorPct: 0.5 };
   }
 }
 
@@ -307,6 +408,7 @@ function inferTickSize(bid?: number, decimalPlacesFactor?: number): number {
 
 export class CapitalComAdapter {
   private sessions: Partial<Record<BrokerEnvironment, CapitalSessionTokens>> = {};
+  private preferencesCache: Partial<Record<BrokerEnvironment, BrokerAccountPreferences>> = {};
   private wsConnections: Partial<Record<BrokerEnvironment, WebSocket>> = {};
   private wsPingTimers: Partial<Record<BrokerEnvironment, NodeJS.Timeout>> = {};
   private wsReconnectTimers: Partial<Record<BrokerEnvironment, NodeJS.Timeout>> = {};
@@ -544,6 +646,70 @@ export class CapitalComAdapter {
     }));
   }
 
+  public getCachedPreferences(environment: BrokerEnvironment): BrokerAccountPreferences | null {
+    return this.preferencesCache[environment] ?? null;
+  }
+
+  public getPreferredLeverageForAssetClass(
+    environment: BrokerEnvironment,
+    assetClass: AssetClass
+  ): number | null {
+    const prefs = this.preferencesCache[environment];
+    if (!prefs?.leverages) return null;
+    for (const key of categoryKeysForAssetClass(assetClass)) {
+      const entry = prefs.leverages[key];
+      if (entry && typeof entry.current === 'number' && entry.current >= 1) {
+        return entry.current;
+      }
+    }
+    return null;
+  }
+
+  public async fetchAccountPreferences(
+    environment: BrokerEnvironment
+  ): Promise<BrokerAccountPreferences> {
+    const raw = await this.request<{
+      hedgingMode?: boolean;
+      leverages?: Record<string, { current?: number; available?: number[] }>;
+    }>(environment, '/accounts/preferences');
+
+    const leverages: BrokerAccountPreferences['leverages'] = {};
+    for (const [k, v] of Object.entries(raw.leverages ?? {})) {
+      if (v && typeof v.current === 'number') {
+        leverages[k.toUpperCase()] = {
+          current: v.current,
+          available: Array.isArray(v.available) ? v.available : [v.current],
+        };
+      }
+    }
+
+    const prefs: BrokerAccountPreferences = {
+      hedgingMode: Boolean(raw.hedgingMode),
+      leverages,
+      fetchedAt: new Date().toISOString(),
+    };
+    this.preferencesCache[environment] = prefs;
+    return prefs;
+  }
+
+  public async updateAccountPreferences(
+    environment: BrokerEnvironment,
+    patch: { hedgingMode?: boolean; leverages?: Record<string, number> }
+  ): Promise<BrokerAccountPreferences> {
+    const body: Record<string, unknown> = {};
+    if (typeof patch.hedgingMode === 'boolean') {
+      body.hedgingMode = patch.hedgingMode;
+    }
+    if (patch.leverages && Object.keys(patch.leverages).length > 0) {
+      body.leverages = patch.leverages;
+    }
+    await this.request(environment, '/accounts/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+    return this.fetchAccountPreferences(environment);
+  }
+
   private mapRawMarket(
     m: RawCapitalMarket,
     environment: BrokerEnvironment,
@@ -575,7 +741,7 @@ export class CapitalComAdapter {
       instrumentTypeRaw: m.instrumentType,
       marketRegion: 'Capital.com',
       baseCurrency: m.epic.slice(0, 3),
-      quoteCurrency: 'USD',
+      quoteCurrency: inferQuoteCurrency(m.epic, mapped.assetClass),
       marketStatus: status,
       accountEligibility: status === 'TRADEABLE' ? 'ELIGIBLE' : 'RESTRICTED',
       eligibilityReason:
@@ -584,15 +750,17 @@ export class CapitalComAdapter {
           : `Broker market status: ${status}`,
       inWatchlist: preserveWatchlist,
       spec: (() => {
-        const lev = defaultLeverageForAssetClass(mapped.assetClass, m.epic);
+        const acctLev = this.getPreferredLeverageForAssetClass(environment, mapped.assetClass);
+        const lev = defaultLeverageForAssetClass(mapped.assetClass, m.epic, acctLev);
+        const rules = defaultDealingRulesForAssetClass(mapped.assetClass, m.epic);
         return {
           specVersion: `cap-${environment.toLowerCase()}-${m.epic}`,
           tickSize,
           lotSize: m.lotSize ?? 1,
           contractSize: 1,
-          minDealSize: 0.01,
-          maxDealSize: 1000,
-          sizeIncrement: 0.01,
+          minDealSize: rules.minDealSize,
+          maxDealSize: rules.maxDealSize,
+          sizeIncrement: rules.sizeIncrement,
           minStopDistancePct: 0.05,
           leverageMax: lev.leverageMax,
           marginFactorPct: lev.marginFactorPct,
@@ -655,6 +823,9 @@ export class CapitalComAdapter {
     const collect = (list?: RawCapitalMarket[], navCategory?: string) => {
       for (const m of list ?? []) {
         if (!m.epic) continue;
+        if (!isCapitalCfdInstrument(m.instrumentType, navCategory ?? m._navCategory, m.instrumentName)) {
+          continue;
+        }
         const existing = byEpic.get(m.epic);
         if (!existing) {
           const item: RawCapitalMarket = navCategory ? { ...m, _navCategory: navCategory } : m;
@@ -717,6 +888,8 @@ export class CapitalComAdapter {
         }
       };
 
+      const isTargetedCategory = Boolean(categoryFilter && categoryFilter !== 'ALL' && categoryFilter !== 'CFD');
+
       const walkNode = async (
         nodeId: string,
         rootName: string,
@@ -729,7 +902,7 @@ export class CapitalComAdapter {
             `/marketnavigation/${encodeURIComponent(nodeId)}?limit=200`
           );
           if (nav.markets && nav.markets.length > 0) {
-            collect(nav.markets.slice(0, 40), rootName);
+            collect(nav.markets.slice(0, isTargetedCategory ? 120 : 40), rootName);
           }
           if (depth < 2 && nav.nodes && nav.nodes.length > 0) {
             const subNodes = nav.nodes.slice(0, maxSubNodes);
@@ -737,7 +910,7 @@ export class CapitalComAdapter {
               const batch = subNodes.slice(i, i + 3);
               await Promise.allSettled(
                 batch.map((child) =>
-                  walkNode(child.id, rootName || child.name, depth + 1, 3)
+                  walkNode(child.id, rootName || child.name, depth + 1, isTargetedCategory ? 8 : 3)
                 )
               );
             }
@@ -753,7 +926,7 @@ export class CapitalComAdapter {
         await Promise.allSettled(
           batch.map((node) => {
             const isShares = node.name.toLowerCase().includes('share');
-            return walkNode(node.id, node.name, 0, isShares ? 3 : 8);
+            return walkNode(node.id, node.name, 0, isTargetedCategory ? 12 : isShares ? 3 : 8);
           })
         );
       }
@@ -839,10 +1012,10 @@ export class CapitalComAdapter {
 
     const balancedMarkets: RawCapitalMarket[] = [];
     if (searchTerm || (epics && epics.length > 0)) {
-      balancedMarkets.push(...rawMarkets.slice(0, 80));
+      balancedMarkets.push(...rawMarkets.slice(0, 150));
     } else {
       let round = 0;
-      while (balancedMarkets.length < 260) {
+      while (balancedMarkets.length < 280) {
         let addedInRound = false;
         for (const c of classOrder) {
           const arr = buckets.get(c)!;
@@ -878,6 +1051,9 @@ export class CapitalComAdapter {
     const instRaw = detail.instrument;
     const rules = detail.dealingRules;
     const snap = detail.snapshot;
+    if (!isCapitalCfdInstrument(instRaw?.type, undefined, instRaw?.name)) {
+      throw new Error(`Instrument ${epic} is not a Capital.com CFD contract`);
+    }
     const mapped = mapCapitalAssetClass(
       instRaw?.type,
       undefined,
@@ -889,25 +1065,36 @@ export class CapitalComAdapter {
     const source = environment === 'LIVE' ? 'CAPITAL_LIVE' : 'CAPITAL_DEMO';
     const instrumentId = `cap-${epic.toLowerCase()}`;
 
-    const fallbackLev = defaultLeverageForAssetClass(mapped.assetClass, epic);
+    const acctCategoryLev = this.getPreferredLeverageForAssetClass(environment, mapped.assetClass);
+    const fallbackLev = defaultLeverageForAssetClass(mapped.assetClass, epic, acctCategoryLev);
+    const fallbackRules = defaultDealingRulesForAssetClass(mapped.assetClass, epic);
     let marginFactorPct = fallbackLev.marginFactorPct;
     if (typeof instRaw?.marginFactor === 'number' && instRaw.marginFactor > 0) {
       const unit = (instRaw.marginFactorUnit ?? '').toUpperCase();
-      if (unit === 'PERCENTAGE') {
+      if (unit.includes('PERCENT')) {
         marginFactorPct = Number(instRaw.marginFactor.toFixed(4));
-      } else if (instRaw.marginFactor <= 1) {
+      } else if (instRaw.marginFactor < 0.05) {
         marginFactorPct = Number((instRaw.marginFactor * 100).toFixed(4));
       } else {
         marginFactorPct = Number(instRaw.marginFactor.toFixed(4));
       }
     }
-    const leverageMax =
+    let leverageMax =
       marginFactorPct > 0
         ? Math.max(1, Number((100 / marginFactorPct).toFixed(2)))
         : fallbackLev.leverageMax;
+    if (acctCategoryLev && acctCategoryLev >= 1) {
+      if (typeof instRaw?.marginFactor !== 'number' || instRaw.marginFactor <= 0) {
+        leverageMax = acctCategoryLev;
+        marginFactorPct = Number((100 / acctCategoryLev).toFixed(4));
+      } else {
+        leverageMax = Math.min(leverageMax, acctCategoryLev);
+        marginFactorPct = Number(Math.max(marginFactorPct, 100 / leverageMax).toFixed(4));
+      }
+    }
 
-    const minDealSize = rules?.minDealSize?.value ?? 0.01;
-    const maxDealSize = rules?.maxDealSize?.value ?? 1000;
+    const minDealSize = rules?.minDealSize?.value ?? fallbackRules.minDealSize;
+    const maxDealSize = rules?.maxDealSize?.value ?? fallbackRules.maxDealSize;
     const sizeIncrement = rules?.minSizeIncrement?.value ?? minDealSize;
     const tickSize = inferTickSize(snap?.bid, snap?.decimalPlacesFactor);
 
@@ -919,10 +1106,13 @@ export class CapitalComAdapter {
         ? Number(((minStopVal / snap.bid) * 100).toFixed(4))
         : 0.05;
 
-    const defaultCurrency =
-      instRaw?.currencies?.find((c) => c.isDefault)?.code ??
-      instRaw?.currencies?.[0]?.code ??
-      'USD';
+    const quoteCcy = inferQuoteCurrency(
+      epic,
+      mapped.assetClass,
+      instRaw?.currency ??
+        instRaw?.currencies?.find((c) => c.isDefault)?.code ??
+        instRaw?.currencies?.[0]?.code
+    );
 
     const instrument: Instrument = {
       instrumentId,
@@ -937,7 +1127,7 @@ export class CapitalComAdapter {
       instrumentTypeRaw: instRaw?.type,
       marketRegion: 'Capital.com',
       baseCurrency: epic.slice(0, 3),
-      quoteCurrency: defaultCurrency,
+      quoteCurrency: quoteCcy,
       marketStatus: status,
       accountEligibility: status === 'TRADEABLE' ? 'ELIGIBLE' : 'RESTRICTED',
       eligibilityReason: `Verified dealing rules on Capital.com ${environment}`,
@@ -1080,6 +1270,11 @@ export class CapitalComAdapter {
           ? (mark - entryPrice) * size
           : (entryPrice - mark) * size;
 
+      const mappedMkt = mapCapitalAssetClass(mkt.instrumentType, undefined, mkt.instrumentName, mkt.epic);
+      const acctLev = this.getPreferredLeverageForAssetClass(environment, mappedMkt.assetClass);
+      const lev = defaultLeverageForAssetClass(mappedMkt.assetClass, mkt.epic, acctLev);
+      const marginRate = lev.marginFactorPct / 100;
+
       const instrumentId = `cap-${mkt.epic.toLowerCase()}`;
       positions.push({
         positionId: `pos-${pos.dealId}`,
@@ -1095,7 +1290,8 @@ export class CapitalComAdapter {
         currentAsk: ask,
         stopLoss: typeof pos.stopLevel === 'number' ? pos.stopLevel : null,
         takeProfit: typeof pos.profitLevel === 'number' ? pos.profitLevel : null,
-        marginUsed: Number((entryPrice * size * 0.05).toFixed(2)),
+        marginUsed: Number((entryPrice * size * marginRate).toFixed(2)),
+        leverageUsed: lev.leverageMax,
         unrealizedPnl: Number(upl.toFixed(2)),
         financingCost: 0,
         origin: 'MANUAL',

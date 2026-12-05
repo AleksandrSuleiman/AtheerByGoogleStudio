@@ -11,7 +11,7 @@ export type AssetClass =
   | 'BOND'
   | 'INTEREST_RATE';
 
-export type ContractType = 'CFD' | 'ROLLING_CASH' | 'DATED_CFD' | 'SHARE_DEALING';
+export type ContractType = 'CFD' | 'ROLLING_CASH' | 'DATED_CFD';
 
 export type MarketStatus = 'TRADEABLE' | 'CLOSE_ONLY' | 'CLOSED' | 'SUSPENDED' | 'UNKNOWN';
 export type DataQualityState = 'VALID' | 'STALE' | 'GAP' | 'UNKNOWN';
@@ -338,6 +338,7 @@ export interface RiskPreflightResult {
   worstCaseRiskCash: number;
   worstCaseRiskPct: number;
   recommendedSize: number;
+  quoteToAccountRate?: number;
   checks: RiskCheckItem[];
   reasons: string[];
 }
@@ -386,6 +387,7 @@ export interface Position {
   stopLoss: number | null;
   takeProfit: number | null;
   marginUsed: number;
+  leverageUsed?: number;
   unrealizedPnl: number;
   financingCost: number;
   origin: 'MANUAL' | 'STRATEGY';
@@ -672,6 +674,32 @@ export interface AtieAnalysisSnapshot {
   dataProvenance: string[];
 }
 
+export interface AtieAutonomousDecision {
+  decisionId: string;
+  timestamp: string;
+  environment: BrokerEnvironment;
+  epic: string;
+  resolution: CandleResolution;
+  regime: MarketRegime;
+  verdict: 'ACTIONABLE_PROPOSAL' | 'NO_TRADE_WAIT';
+  executionStatus: 'EXECUTED' | 'RISK_BLOCKED' | 'DISARMED_WAIT' | 'SKIPPED' | 'SIGNAL_ONLY';
+  direction: OrderDirection | null;
+  size: number | null;
+  linkedCommandId: string | null;
+  summary: string;
+}
+
+export interface AtieAutonomousConfig {
+  enabled: boolean;
+  autoExecute: boolean;
+  resolution: CandleResolution;
+  maxConcurrentPositions: number;
+  cooldownMinutes: number;
+  monitoredEpics: string[];
+  lastScanAt: string | null;
+  recentDecisions: AtieAutonomousDecision[];
+}
+
 export interface EconomicEvent {
   eventId: string;
   scheduledAt: string;
@@ -789,12 +817,24 @@ export interface ServiceHealthItem {
   lastCheckedAt: string;
 }
 
+export interface BrokerLeverageOption {
+  current: number;
+  available: number[];
+}
+
+export interface BrokerAccountPreferences {
+  hedgingMode: boolean;
+  leverages: Partial<Record<string, BrokerLeverageOption>>;
+  fetchedAt: string;
+}
+
 export interface WorkstationSnapshot {
   authRequired: boolean;
   passcodeClaimed: boolean;
   activeEnvironment: BrokerEnvironment;
   activeMode: BrokerConnectionMode;
   accounts: BrokerAccount[];
+  brokerPreferences?: Record<BrokerEnvironment, BrokerAccountPreferences | null>;
   vaultStatus: Record<BrokerEnvironment, VaultCredentialStatus>;
   instruments: Instrument[];
   quotes: Record<string, MarketQuote>;
@@ -822,5 +862,6 @@ export interface WorkstationSnapshot {
   emergency: EmergencyControlState;
   workspaces: WorkspaceLayout[];
   activeWorkspaceId: string;
+  atieConfig: AtieAutonomousConfig;
   serviceHealth: ServiceHealthItem[];
 }

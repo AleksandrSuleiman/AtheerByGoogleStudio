@@ -1,6 +1,11 @@
 import crypto from 'crypto';
 import type { CapitalComAdapter } from './capitalAdapter.ts';
 import type { MarketFeedStore } from './marketFeed.ts';
+import {
+  floorToDealStep,
+  getQuoteToAccountRate,
+  resolveInstrumentLeverage,
+} from './sizingAndFx.ts';
 import type { StateStore } from './store.ts';
 import type {
   BrokerAccount,
@@ -98,12 +103,16 @@ export class RiskAndOmsEngine {
       this.marketFeed.upsertQuote(environment, q);
     }
 
+    const envQuotes = this.marketFeed.getAllQuotes(environment);
+    const acctCurrency = targetAcc?.currency ?? 'USD';
     const liveOpenDealIds = new Set(liveOpen.map((p) => p.dealId));
     for (const lp of liveOpen) {
       const inst = this.store.state.instruments.find((i) => i.brokerEpic === lp.brokerEpic);
-      const marginPct = (inst?.spec.marginFactorPct ?? 5) / 100;
+      const rate = getQuoteToAccountRate(inst?.quoteCurrency ?? 'USD', acctCurrency, envQuotes);
+      const marginPct = inst ? inst.spec.marginFactorPct / 100 : (lp.marginUsed > 0 && lp.entryPrice * lp.size > 0 ? lp.marginUsed / (lp.entryPrice * lp.size) : 0.005);
       const contractSize = inst?.spec.contractSize ?? 1;
-      lp.marginUsed = Number((lp.entryPrice * lp.size * contractSize * marginPct).toFixed(2));
+      lp.marginUsed = Number((lp.entryPrice * lp.size * contractSize * rate * marginPct).toFixed(2));
+      lp.leverageUsed = inst?.spec.leverageMax ?? (marginPct > 0 ? Math.max(1, Math.round(1 / marginPct)) : 200);
     }
 
     const prevOpen = this.store.state.positions.filter(
@@ -120,10 +129,11 @@ export class RiskAndOmsEngine {
             : liveQ?.ask ?? prev.currentAsk ?? prev.entryPrice;
         const inst = this.store.state.instruments.find((i) => i.brokerEpic === prev.brokerEpic);
         const contractSize = inst?.spec.contractSize ?? 1;
+        const rate = getQuoteToAccountRate(inst?.quoteCurrency ?? 'USD', acctCurrency, envQuotes);
         const realized =
-          prev.direction === 'BUY'
+          (prev.direction === 'BUY'
             ? (closePrice - prev.entryPrice) * prev.size * contractSize
-            : (prev.entryPrice - closePrice) * prev.size * contractSize;
+            : (prev.entryPrice - closePrice) * prev.size * contractSize) * rate;
         const realizedRounded = Number(realized.toFixed(2));
 
         const closedRecord: Position = {
@@ -372,10 +382,11 @@ export class RiskAndOmsEngine {
           pos.currentAsk = q.ask;
           const markPrice = pos.direction === 'BUY' ? q.bid : q.ask;
           const contractSize = inst?.spec.contractSize ?? 1;
+          const rate = getQuoteToAccountRate(inst?.quoteCurrency ?? 'USD', acc.currency, quotes);
           const pnl =
-            pos.direction === 'BUY'
+            (pos.direction === 'BUY'
               ? (markPrice - pos.entryPrice) * pos.size * contractSize
-              : (pos.entryPrice - markPrice) * pos.size * contractSize;
+              : (pos.entryPrice - markPrice) * pos.size * contractSize) * rate;
           pos.unrealizedPnl = Number(pnl.toFixed(2));
         }
         unrealized += pos.unrealizedPnl;
@@ -491,7 +502,7 @@ export class RiskAndOmsEngine {
         code: 'INSTRUMENT_MISSING',
         label: 'Instrument Specification',
         status: 'FAIL',
-        detail: 'Instrument not found in Capital.com catalogue',
+        detail: 'CFD instrument not found in Capital.com markets',
       });
       reasons.push('Instrument missing');
     } else if (inst.marketStatus !== 'TRADEABLE') {
@@ -606,27 +617,36 @@ export class RiskAndOmsEngine {
       }
     }
 
-    // 7. Financial calculations: notional, policy/broker leverage cap, margin, worst-case risk, recommended size
+    // 7. Financial calculations: FX-converted notional, policy/broker leverage cap, margin, worst-case risk, recommended size
     const contractSize = inst?.spec.contractSize ?? 1;
-    const brokerMarginPct = Math.max(0.01, inst?.spec.marginFactorPct ?? 5);
-    const brokerLeverageMax =
-      inst?.spec.leverageMax && inst.spec.leverageMax > 0
-        ? inst.spec.leverageMax
-        : Number((100 / brokerMarginPct).toFixed(2));
-    const leverageCfg = state.leverageMargin;
-    const policyLeverageCap = Math.max(1, Number(leverageCfg?.preferredLeverageCap || 10));
-    const respectBrokerMax = leverageCfg?.respectBrokerMaxLeverage !== false;
-    const effectiveLeverage = respectBrokerMax
-      ? Number(Math.min(policyLeverageCap, brokerLeverageMax).toFixed(2))
-      : Number(policyLeverageCap.toFixed(2));
-    const policyMarginFactor = 1 / Math.max(1, effectiveLeverage);
-    const brokerMarginFactor = brokerMarginPct / 100;
-    const effectiveMarginFactor = Math.max(brokerMarginFactor, policyMarginFactor);
+    const envQuotes = this.marketFeed.getAllQuotes(req.environment);
+    const quoteToAccountRate = getQuoteToAccountRate(
+      inst?.quoteCurrency ?? 'USD',
+      account?.currency ?? 'USD',
+      envQuotes
+    );
+    const levInfo = inst
+      ? resolveInstrumentLeverage(inst, state.leverageMargin)
+      : {
+          brokerLeverageMax: 200,
+          brokerMarginFactor: 0.005,
+          policyLeverageCap: Math.max(1, Number(state.leverageMargin?.preferredLeverageCap || 200)),
+          effectiveLeverage: Math.max(1, Number(state.leverageMargin?.preferredLeverageCap || 200)),
+          effectiveMarginFactor: 1 / Math.max(1, Number(state.leverageMargin?.preferredLeverageCap || 200)),
+        };
+    const {
+      brokerLeverageMax,
+      brokerMarginFactor,
+      policyLeverageCap,
+      effectiveLeverage,
+      effectiveMarginFactor,
+    } = levInfo;
+    const brokerMarginPct = Number((brokerMarginFactor * 100).toFixed(4));
 
-    const estimatedNotional = executablePrice * size * contractSize;
+    const estimatedNotional = executablePrice * size * contractSize * quoteToAccountRate;
     const brokerEstimatedMargin = estimatedNotional * brokerMarginFactor;
     const estimatedMargin = estimatedNotional * effectiveMarginFactor;
-    const estimatedSpreadCost = (quote?.spread ?? 0) * size * contractSize;
+    const estimatedSpreadCost = (quote?.spread ?? 0) * size * contractSize * quoteToAccountRate;
     // For MARKET orders, executablePrice is already on the entry side (ask for BUY, bid for SELL),
     // so stopDistance = |executablePrice - stopLoss| already embeds the entry-to-exit spread.
     const spreadAllowance =
@@ -635,7 +655,7 @@ export class RiskAndOmsEngine {
         : 0;
     const worstCaseRiskCash =
       stopDistance > 0
-        ? stopDistance * size * contractSize + spreadAllowance
+        ? stopDistance * size * contractSize * quoteToAccountRate + spreadAllowance
         : estimatedMargin;
     const equity = account && account.equity > 0 ? account.equity : 0;
     const worstCaseRiskPct = equity > 0 ? (worstCaseRiskCash / equity) * 100 : 100;
@@ -649,7 +669,7 @@ export class RiskAndOmsEngine {
           status: 'PASS',
           detail: `Policy cap ${policyLeverageCap}x tightens broker max ${brokerLeverageMax}x -> ${effectiveUsedMarginPct}% margin ($${estimatedMargin.toFixed(2)} vs broker $${brokerEstimatedMargin.toFixed(2)})`,
         });
-      } else if (!respectBrokerMax && policyLeverageCap > brokerLeverageMax) {
+      } else if (state.leverageMargin?.respectBrokerMaxLeverage === false && policyLeverageCap > brokerLeverageMax) {
         checks.push({
           code: 'LEVERAGE_CAP_CHECK',
           label: 'Leverage Cap Policy',
@@ -661,7 +681,7 @@ export class RiskAndOmsEngine {
           code: 'LEVERAGE_CAP_CHECK',
           label: 'Leverage Cap Policy',
           status: 'PASS',
-          detail: `Effective ${Math.min(policyLeverageCap, brokerLeverageMax)}x (Broker max ${brokerLeverageMax}x · Margin ${effectiveUsedMarginPct}%)`,
+          detail: `Effective ${effectiveLeverage}x (Broker max ${brokerLeverageMax}x · Margin ${effectiveUsedMarginPct}%)`,
         });
       }
     }
@@ -671,17 +691,12 @@ export class RiskAndOmsEngine {
       const maxCashRisk = account.equity * (policy.maxRiskPerTradePct / 100);
       const unitSpreadAllowance =
         req.orderType !== 'MARKET' && state.positionSizing.includeEstimatedCosts
-          ? (quote?.spread ?? 0) * contractSize
+          ? (quote?.spread ?? 0) * contractSize * quoteToAccountRate
           : 0;
-      const riskPerUnit = stopDistance * contractSize + unitSpreadAllowance;
+      const riskPerUnit = stopDistance * contractSize * quoteToAccountRate + unitSpreadAllowance;
       const rawRec = riskPerUnit > 0 ? maxCashRisk / riskPerUnit : 0;
-      const step = inst.spec.sizeIncrement || 0.01;
-      const stepStr = step.toString();
-      const stepDecimals = stepStr.includes('.') ? Math.min(8, stepStr.split('.')[1].length) : 0;
-      recommendedSize = Math.max(
-        0,
-        Number((Math.floor(rawRec / step) * step).toFixed(stepDecimals))
-      );
+      const step = inst.spec.sizeIncrement || inst.spec.minDealSize || 0.01;
+      recommendedSize = floorToDealStep(rawRec, step, inst.spec.maxDealSize);
     }
 
     if (account && account.equity > 0 && worstCaseRiskPct > policy.maxRiskPerTradePct) {
@@ -834,11 +849,12 @@ export class RiskAndOmsEngine {
       brokerEstimatedMargin: Number(brokerEstimatedMargin.toFixed(2)),
       brokerLeverageMax: Number(brokerLeverageMax.toFixed(2)),
       policyLeverageCap,
-      effectiveLeverage: Number(Math.min(effectiveLeverage, brokerLeverageMax).toFixed(2)),
+      effectiveLeverage: Number(effectiveLeverage.toFixed(2)),
       estimatedSpreadCost: Number(estimatedSpreadCost.toFixed(2)),
       worstCaseRiskCash: Number(worstCaseRiskCash.toFixed(2)),
       worstCaseRiskPct: Number(worstCaseRiskPct.toFixed(2)),
       recommendedSize,
+      quoteToAccountRate: Number(quoteToAccountRate.toFixed(6)),
       checks,
       reasons,
     };

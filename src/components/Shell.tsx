@@ -163,19 +163,19 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
           <div className="flex items-center gap-2.5 shrink-0">
             <Tooltip
-              title="Command Palette"
-              content="Jump to any Capital.com instrument, chart, or workstation view quickly."
-              dismissHint="Press Esc or click outside to close."
+              title="Capital.com CFD Symbol Search"
+              content="Search the entire Capital.com CFD index (Forex, Indices, Commodities, Cryptos, Shares, ETFs, Bonds, Interest Rates)."
+              dismissHint="Press Esc or click outside to close. Shortcut: Cmd+K or /"
               placement="bottom"
             >
               <button
                 type="button"
                 onClick={() => setCommandPaletteOpen(true)}
-                className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 text-xs rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap"
+                className="inline-flex items-center gap-2 px-3 py-1.5 text-xs rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-teal)] whitespace-nowrap"
               >
-                <Search className="w-3.5 h-3.5" />
-                <span>Search instruments</span>
-                <kbd className="font-mono text-[10px] text-[var(--text-muted)]">Cmd+K</kbd>
+                <Search className="w-3.5 h-3.5 text-[var(--accent-teal)]" />
+                <span>Search CFDs</span>
+                <kbd className="hidden md:inline font-mono text-[10px] text-[var(--text-muted)]">Cmd+K</kbd>
               </button>
             </Tooltip>
 

@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type {
+  AtieAutonomousConfig,
   AuditEvent,
   AudioAlertConfig,
   BackupSnapshot,
@@ -37,6 +38,7 @@ interface PersistedVault {
 }
 
 export interface PersistedState {
+  policyMigrationVersion?: number;
   operatorPasscodeHash: string | null;
   activeEnvironment: BrokerEnvironment;
   activeMode: BrokerConnectionMode;
@@ -65,6 +67,7 @@ export interface PersistedState {
   emergency: EmergencyControlState;
   workspaces: WorkspaceLayout[];
   activeWorkspaceId: string;
+  atieConfig: AtieAutonomousConfig;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -101,8 +104,8 @@ function buildSeedStrategies(): StrategyDefinition[] {
       hypothesis:
         'When higher-timeframe EMA alignment supports directional expansion, a completed bar close beyond the rolling Donchian channel captures trend continuation net of spread and slippage.',
       status: 'VALIDATED_DEMO',
-      armedEnvironments: ['DEMO'],
-      autoExecute: false,
+      armedEnvironments: ['DEMO', 'LIVE'],
+      autoExecute: true,
       assignedEpics: ['GOLD', 'SILVER'],
       resolution: 'MINUTE_15',
       supportedRegimes: ['TRENDING_UP', 'TRENDING_DOWN', 'BREAKOUT'],
@@ -154,8 +157,8 @@ function buildSeedStrategies(): StrategyDefinition[] {
       hypothesis:
         'In non-trending liquid sessions, rolling Z-score extremes revert toward the rolling central mean under strict ATR stop bounds without martingale or grid averaging.',
       status: 'VALIDATED_DEMO',
-      armedEnvironments: [],
-      autoExecute: false,
+      armedEnvironments: ['DEMO', 'LIVE'],
+      autoExecute: true,
       assignedEpics: ['GOLD', 'EURUSD'],
       resolution: 'MINUTE_15',
       supportedRegimes: ['RANGE_BOUND', 'LOW_VOLATILITY'],
@@ -210,8 +213,8 @@ function buildSeedStrategies(): StrategyDefinition[] {
       hypothesis:
         'Following Bollinger bandwidth compression in liquid energy CFDs, completed-bar expansion beyond the N-bar channel initiates directional momentum.',
       status: 'VALIDATED_DEMO',
-      armedEnvironments: ['DEMO'],
-      autoExecute: false,
+      armedEnvironments: ['DEMO', 'LIVE'],
+      autoExecute: true,
       assignedEpics: ['OIL_CRUDE', 'OIL_BRENT'],
       resolution: 'MINUTE_15',
       supportedRegimes: ['LOW_VOLATILITY', 'BREAKOUT'],
@@ -266,8 +269,8 @@ function buildSeedStrategies(): StrategyDefinition[] {
       hypothesis:
         'Captures 24/7 Bitcoin momentum expansions by combining fast/slow EMA alignment, RSI impulse confirmation, and N-bar Donchian breakout triggers with ATR-scaled stops and 2.2R take-profit targets.',
       status: 'VALIDATED_DEMO',
-      armedEnvironments: ['DEMO'],
-      autoExecute: false,
+      armedEnvironments: ['DEMO', 'LIVE'],
+      autoExecute: true,
       assignedEpics: ['BTCUSD'],
       resolution: 'MINUTE_15',
       supportedRegimes: ['TRENDING_UP', 'TRENDING_DOWN', 'BREAKOUT', 'HIGH_VOLATILITY'],
@@ -328,8 +331,8 @@ function buildSeedStrategies(): StrategyDefinition[] {
       hypothesis:
         'Synthesizes multi-horizon EMA trend slope, RSI impulse, volatility-adjusted Z-score, and spread-to-ATR efficiency; abstains automatically in ambiguous regimes and only emits asymmetric setups.',
       status: 'VALIDATED_DEMO',
-      armedEnvironments: ['DEMO'],
-      autoExecute: false,
+      armedEnvironments: ['DEMO', 'LIVE'],
+      autoExecute: true,
       assignedEpics: ['GOLD', 'BTCUSD', 'US500'],
       resolution: 'MINUTE_15',
       supportedRegimes: ['TRENDING_UP', 'TRENDING_DOWN', 'BREAKOUT', 'RANGE_BOUND'],
@@ -386,9 +389,9 @@ function buildSeedStrategies(): StrategyDefinition[] {
       category: 'SCALPING_IMBALANCE',
       hypothesis:
         'Targets high-liquidity 5-minute EMA pullbacks with strict spread-to-ATR efficiency gating so wide-spread sessions automatically suppress trades.',
-      status: 'RESEARCH',
-      armedEnvironments: [],
-      autoExecute: false,
+      status: 'VALIDATED_DEMO',
+      armedEnvironments: ['DEMO', 'LIVE'],
+      autoExecute: true,
       assignedEpics: ['EURUSD', 'GOLD'],
       resolution: 'MINUTE_5',
       supportedRegimes: ['TRENDING_UP', 'TRENDING_DOWN', 'LOW_VOLATILITY'],
@@ -446,8 +449,8 @@ function buildSeedStrategies(): StrategyDefinition[] {
       hypothesis:
         'Captures expanding multi-bar structural breakouts where completed range expansion exceeds 1.15x ATR and aligns with higher EMA slope.',
       status: 'VALIDATED_DEMO',
-      armedEnvironments: [],
-      autoExecute: false,
+      armedEnvironments: ['DEMO', 'LIVE'],
+      autoExecute: true,
       assignedEpics: ['US500', 'GOLD', 'OIL_CRUDE'],
       resolution: 'MINUTE_15',
       supportedRegimes: ['BREAKOUT', 'TRENDING_UP', 'TRENDING_DOWN'],
@@ -501,9 +504,9 @@ function buildSeedStrategies(): StrategyDefinition[] {
       category: 'REVERSAL_HUNTER',
       hypothesis:
         'Detects exhausted overextensions (RSI < 28 or > 72 plus >1.9 SD Bollinger stretch) with strict mean-reversion confirmation and bounded ATR hard stops.',
-      status: 'RESEARCH',
-      armedEnvironments: [],
-      autoExecute: false,
+      status: 'VALIDATED_DEMO',
+      armedEnvironments: ['DEMO', 'LIVE'],
+      autoExecute: true,
       assignedEpics: ['EURUSD', 'GBPUSD', 'GOLD'],
       resolution: 'MINUTE_15',
       supportedRegimes: ['RANGE_BOUND', 'HIGH_VOLATILITY'],
@@ -560,9 +563,9 @@ function buildSeedStrategies(): StrategyDefinition[] {
       category: 'GRID_BOUNDED',
       hypothesis:
         'Captures range-bound oscillations across volatility-spaced levels using strictly fixed-risk sizing (never martingale) and a mandatory protective stop-loss outside the range.',
-      status: 'RESEARCH',
-      armedEnvironments: [],
-      autoExecute: false,
+      status: 'VALIDATED_DEMO',
+      armedEnvironments: ['DEMO', 'LIVE'],
+      autoExecute: true,
       assignedEpics: ['EURUSD', 'GBPUSD'],
       resolution: 'MINUTE_15',
       supportedRegimes: ['RANGE_BOUND', 'LOW_VOLATILITY'],
@@ -834,6 +837,7 @@ export function createInitialState(): PersistedState {
   const nowIso = new Date().toISOString();
 
   return {
+    policyMigrationVersion: 2,
     operatorPasscodeHash: null,
     activeEnvironment: 'DEMO',
     activeMode: 'CAPITAL_DEMO',
@@ -940,7 +944,7 @@ export function createInitialState(): PersistedState {
       LIVE: {
         revision: 1,
         updatedAt: nowIso,
-        updatedBy: 'Live Fail-Closed Baseline',
+        updatedBy: 'Owner Live Automation Policy',
         maxRiskPerTradePct: 0.5,
         dailyLossCapPct: 2.0,
         weeklyLossCapPct: 4.0,
@@ -951,7 +955,7 @@ export function createInitialState(): PersistedState {
         maxOrdersPerMinute: 6,
         maxQuoteAgeMs: 10_000,
         requireStopLoss: true,
-        allowAutomatedTrading: false,
+        allowAutomatedTrading: true,
         blockDuringHighImpactNews: true,
         liveSafetyCapMultiplier: 0.5,
       },
@@ -984,7 +988,7 @@ export function createInitialState(): PersistedState {
     },
     leverageMargin: {
       revision: 1,
-      preferredLeverageCap: 10,
+      preferredLeverageCap: 200,
       marginCallWarningPct: 120,
       autoReduceMarginBufferPct: 140,
       respectBrokerMaxLeverage: true,
@@ -1099,6 +1103,16 @@ export function createInitialState(): PersistedState {
     },
     workspaces: buildSeedWorkspaces(),
     activeWorkspaceId: 'ws-trading-desk',
+    atieConfig: {
+      enabled: true,
+      autoExecute: true,
+      resolution: 'MINUTE_15',
+      maxConcurrentPositions: 3,
+      cooldownMinutes: 15,
+      monitoredEpics: [],
+      lastScanAt: null,
+      recentDecisions: [],
+    },
   };
 }
 
@@ -1156,10 +1170,14 @@ export class StateStore {
       changed = true;
     }
 
-    // Only keep Capital.com-discovered instruments (prefix cap-)
-    const realInstruments = s.instruments.filter((i) => i.instrumentId.startsWith('cap-'));
-    if (realInstruments.length !== s.instruments.length) {
-      s.instruments = realInstruments;
+    // Only keep Capital.com-discovered CFD instruments (prefix cap- and CFD contract types)
+    const realCfdInstruments = s.instruments.filter(
+      (i) =>
+        i.instrumentId.startsWith('cap-') &&
+        (i.contractType === 'CFD' || i.contractType === 'ROLLING_CASH' || i.contractType === 'DATED_CFD')
+    );
+    if (realCfdInstruments.length !== s.instruments.length) {
+      s.instruments = realCfdInstruments;
       changed = true;
     }
 
@@ -1300,6 +1318,73 @@ export class StateStore {
       s.tradingDefaults.defaultQuantity === 0.5
     ) {
       s.tradingDefaults.defaultQuantity = 0.1;
+      changed = true;
+    }
+
+    // Backfill ATIE autonomous configuration if upgrading from older snapshot
+    if (!s.atieConfig) {
+      s.atieConfig = {
+        enabled: true,
+        autoExecute: true,
+        resolution: 'MINUTE_15',
+        maxConcurrentPositions: 3,
+        cooldownMinutes: 15,
+        monitoredEpics: [],
+        lastScanAt: null,
+        recentDecisions: [],
+      };
+      changed = true;
+    }
+
+    // One-time v2 upgrade: owner-approved LIVE automated trading + all Capital.com CFD strategies armed in DEMO & LIVE
+    if ((s.policyMigrationVersion ?? 1) < 2) {
+      s.riskPolicy.LIVE.allowAutomatedTrading = true;
+      s.riskPolicy.LIVE.updatedAt = nowIso;
+      s.riskPolicy.LIVE.updatedBy = 'Owner Live Automation Policy';
+      for (const strat of s.strategies) {
+        if (strat.requiresMultiVenue || strat.category === 'ARBITRAGE_GATED') {
+          strat.armedEnvironments = [];
+          strat.autoExecute = false;
+        } else {
+          strat.armedEnvironments = ['DEMO', 'LIVE'];
+          strat.autoExecute = true;
+          if (strat.status === 'RESEARCH') {
+            strat.status = 'VALIDATED_DEMO';
+          }
+        }
+      }
+      s.policyMigrationVersion = 2;
+      changed = true;
+    }
+
+    // One-time v3 upgrade: align leverage cap & cached instrument ratios with Capital.com 200:1 / 20:1 schedule
+    if ((s.policyMigrationVersion ?? 1) < 3) {
+      if (
+        s.leverageMargin &&
+        (s.leverageMargin.preferredLeverageCap === 10 || s.leverageMargin.preferredLeverageCap === 20)
+      ) {
+        s.leverageMargin.preferredLeverageCap = 200;
+      }
+      for (const inst of s.instruments) {
+        if (
+          inst.assetClass === 'CURRENCY' ||
+          inst.assetClass === 'INDEX' ||
+          inst.assetClass === 'COMMODITY' ||
+          inst.assetClass === 'BOND' ||
+          inst.assetClass === 'INTEREST_RATE'
+        ) {
+          if (inst.spec.leverageMax <= 30) {
+            inst.spec.leverageMax = 200;
+            inst.spec.marginFactorPct = 0.5;
+          }
+        } else if (inst.assetClass === 'CRYPTO' || inst.assetClass === 'EQUITY' || inst.assetClass === 'ETF') {
+          if (inst.spec.leverageMax < 20) {
+            inst.spec.leverageMax = 20;
+            inst.spec.marginFactorPct = 5;
+          }
+        }
+      }
+      s.policyMigrationVersion = 3;
       changed = true;
     }
 

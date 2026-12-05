@@ -5,10 +5,12 @@ import {
   Brain,
   CheckCircle2,
   Cpu,
+  Play,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { InfoTip } from '../components/Tooltip.tsx';
 import { useTrading } from '../context/TradingContext.tsx';
@@ -51,6 +53,9 @@ export function AtheerAiView() {
 
   const env = snapshot.activeEnvironment;
   const sessionActive = snapshot.vaultStatus[env].sessionActive;
+  const activeAccount = snapshot.accounts.find((a) => a.environment === env);
+  const liveNeedsArming = env === 'LIVE' && !activeAccount?.liveArmed;
+  const atieCfg = snapshot.atieConfig;
   const activeEpic = snapshot.instruments.some((i) => i.brokerEpic === selectedEpic)
     ? selectedEpic
     : snapshot.instruments[0]?.brokerEpic ?? '';
@@ -209,6 +214,160 @@ export function AtheerAiView() {
             {briefLoading ? 'Drafting Brief...' : 'Gemini Executive Brief'}
           </button>
         </div>
+      </div>
+
+      {/* ATIE Autonomous Trading Engine Control Panel */}
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-2.5 border-b border-[var(--border-subtle)]">
+          <div className="flex items-center gap-2">
+            <Zap className="w-4 h-4 text-[var(--accent-gold)]" />
+            <div>
+              <div className="font-display text-sm font-semibold">
+                ATIE Autonomous Trading Engine ({env})
+              </div>
+              <div className="text-[11px] text-[var(--text-secondary)]">
+                Scans Capital.com CFDs every 25s across all 9 agents and routes every ACTIONABLE_PROPOSAL through Central Risk Authority preflight & OMS.
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`px-2.5 py-1 rounded font-mono text-[11px] font-bold border ${
+                !atieCfg.enabled
+                  ? 'border-[var(--border-subtle)] text-[var(--text-muted)] bg-[var(--bg-input)]'
+                  : liveNeedsArming
+                  ? 'border-[var(--warning)]/40 text-[var(--warning)] bg-[var(--warning)]/10'
+                  : atieCfg.autoExecute
+                  ? 'border-[var(--positive)]/40 text-[var(--positive)] bg-[var(--positive)]/10'
+                  : 'border-[var(--accent-teal)]/40 text-[var(--accent-teal)] bg-[var(--accent-teal)]/10'
+              }`}
+            >
+              {!atieCfg.enabled
+                ? 'PAUSED'
+                : liveNeedsArming
+                ? 'LIVE DISARMED (OWNER ARM REQUIRED)'
+                : atieCfg.autoExecute
+                ? `ACTIVE · AUTO-TRADING (${env})`
+                : 'ACTIVE · SIGNAL-ONLY'}
+            </span>
+
+            <button
+              type="button"
+              onClick={() =>
+                runAction(
+                  () => api.updateAtieConfig({ enabled: !atieCfg.enabled }),
+                  atieCfg.enabled ? 'Paused ATIE autonomous scanner' : 'Enabled ATIE autonomous scanner'
+                )
+              }
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md border ${
+                atieCfg.enabled
+                  ? 'border-[var(--positive)] text-[var(--positive)] bg-[var(--positive)]/10'
+                  : 'border-[var(--border-subtle)] text-[var(--text-secondary)] bg-[var(--bg-input)]'
+              }`}
+            >
+              Scanner: {atieCfg.enabled ? 'ON' : 'OFF'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                runAction(
+                  () => api.updateAtieConfig({ autoExecute: !atieCfg.autoExecute }),
+                  atieCfg.autoExecute ? 'Switched ATIE to signal-only mode' : 'Enabled ATIE policy-gated auto-execution'
+                )
+              }
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md border ${
+                atieCfg.autoExecute
+                  ? 'border-[var(--accent-gold)] text-[var(--accent-gold)] bg-[var(--accent-gold)]/10'
+                  : 'border-[var(--border-subtle)] text-[var(--text-secondary)] bg-[var(--bg-input)]'
+              }`}
+            >
+              Auto-Trade: {atieCfg.autoExecute ? 'ON' : 'OFF'}
+            </button>
+
+            <button
+              type="button"
+              disabled={!sessionActive}
+              onClick={async () => {
+                const res = await runAction(() => api.runAtieAutoCycle(), 'Completed ATIE autonomous trading cycle');
+                if (res) {
+                  notify(
+                    res.executed > 0 ? 'SUCCESS' : 'INFO',
+                    `ATIE Cycle: ${res.evaluated} CFD(s) evaluated, ${res.executed} order(s) executed`,
+                    res.skipped
+                  );
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-[var(--accent-gold)] text-[var(--accent-gold-fg)] disabled:opacity-40"
+            >
+              <Play className="w-3.5 h-3.5" />
+              Run Autonomous Cycle Now
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-[var(--text-secondary)]">
+            <label className="flex items-center gap-1.5">
+              <span>Timeframe:</span>
+              <select
+                value={atieCfg.resolution}
+                onChange={(e) =>
+                  runAction(
+                    () => api.updateAtieConfig({ resolution: e.target.value as CandleResolution }),
+                    `Updated ATIE autonomous timeframe to ${e.target.value}`
+                  )
+                }
+                className="px-2 py-1 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]"
+              >
+                <option value="MINUTE_5">5m</option>
+                <option value="MINUTE_15">15m</option>
+                <option value="HOUR">1h</option>
+                <option value="HOUR_4">4h</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5">
+              <span>Max ATIE Positions:</span>
+              <select
+                value={atieCfg.maxConcurrentPositions}
+                onChange={(e) =>
+                  runAction(
+                    () => api.updateAtieConfig({ maxConcurrentPositions: Number(e.target.value) }),
+                    'Updated ATIE max concurrent positions'
+                  )
+                }
+                className="px-2 py-1 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]"
+              >
+                {[1, 2, 3, 4, 5, 6].map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span>Cooldown: {atieCfg.cooldownMinutes}m/epic</span>
+          </div>
+
+          <div className="font-mono text-[11px] text-[var(--text-muted)]">
+            Last scan: {atieCfg.lastScanAt ? new Date(atieCfg.lastScanAt).toLocaleTimeString() : 'Awaiting active Capital.com session'}
+          </div>
+        </div>
+
+        {liveNeedsArming && (
+          <div className="p-2.5 rounded bg-[var(--warning)]/10 border border-[var(--warning)]/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-[var(--warning)]">
+              LIVE account is currently DISARMED. Owner confirmation ("ARM LIVE EXECUTION") is required before ATIE submits live broker orders.
+            </span>
+            <button
+              type="button"
+              onClick={() => setScreen('environment_selector')}
+              className="px-3 py-1 rounded bg-[var(--live-crimson)] text-white font-semibold"
+            >
+              Arm LIVE Execution
+            </button>
+          </div>
+        )}
       </div>
 
       {!sessionActive && (
@@ -546,6 +705,75 @@ export function AtheerAiView() {
           </div>
         </>
       )}
+
+      {/* ATIE Autonomous Decision & Execution Ledger */}
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg overflow-hidden">
+        <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Zap className="w-4 h-4 text-[var(--accent-gold)]" />
+            <h2 className="font-display text-sm font-semibold">
+              ATIE Autonomous Decision & Execution Log
+            </h2>
+          </div>
+          <span className="text-[11px] text-[var(--text-muted)] font-mono">
+            {atieCfg.recentDecisions.length} recent cycle event(s)
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-left">
+                <th className="py-2.5 px-3 font-medium">Time</th>
+                <th className="py-2.5 px-3 font-medium">Env / Epic</th>
+                <th className="py-2.5 px-3 font-medium">Regime</th>
+                <th className="py-2.5 px-3 font-medium">Verdict</th>
+                <th className="py-2.5 px-3 font-medium">Action / Status</th>
+                <th className="py-2.5 px-3 font-medium">Risk & OMS Summary</th>
+              </tr>
+            </thead>
+            <tbody>
+              {atieCfg.recentDecisions.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-[var(--text-muted)]">
+                    No autonomous ATIE evaluations recorded yet. Connect Capital.com session or click "Run Autonomous Cycle Now".
+                  </td>
+                </tr>
+              ) : (
+                atieCfg.recentDecisions.slice(0, 15).map((dec) => (
+                  <tr key={dec.decisionId} className="border-b border-[var(--border-subtle)]/50">
+                    <td className="py-2.5 px-3 font-mono text-[11px] whitespace-nowrap">
+                      {new Date(dec.timestamp).toLocaleTimeString()}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono font-semibold whitespace-nowrap">
+                      {dec.environment} · {dec.epic}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-[11px]">{dec.regime}</td>
+                    <td className="py-2.5 px-3 font-mono text-[11px]">
+                      {dec.verdict === 'ACTIONABLE_PROPOSAL'
+                        ? `${dec.direction} ${dec.size ?? ''}`
+                        : 'NO_TRADE_WAIT'}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-[11px] font-bold">
+                      <span
+                        className={
+                          dec.executionStatus === 'EXECUTED'
+                            ? 'text-[var(--positive)]'
+                            : dec.executionStatus === 'RISK_BLOCKED'
+                            ? 'text-[var(--negative)]'
+                            : 'text-[var(--warning)]'
+                        }
+                      >
+                        {dec.executionStatus}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-[var(--text-secondary)]">{dec.summary}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
       {/* Adaptive Strategy Drift & Health Monitoring */}
       <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg overflow-hidden">

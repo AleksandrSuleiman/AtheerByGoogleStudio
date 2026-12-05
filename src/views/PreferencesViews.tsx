@@ -375,6 +375,8 @@ export function TradingAutomationSettingsView() {
   const ind = snapshot?.indicatorDefaults;
   const cap = snapshot?.capitalAllocation;
   const lev = snapshot?.leverageMargin;
+  const activeEnv = snapshot?.activeEnvironment ?? 'DEMO';
+  const brokerPrefs = snapshot?.brokerPreferences?.[activeEnv] ?? null;
 
   const [defaultQty, setDefaultQty] = useState(String(td?.defaultQuantity ?? 0.1));
   const [slippageBps, setSlippageBps] = useState(String(td?.slippageToleranceBps ?? 15));
@@ -390,7 +392,7 @@ export function TradingAutomationSettingsView() {
   );
   const [reserveCashPct, setReserveCashPct] = useState(String(cap?.reserveCashPct ?? 20));
 
-  const [preferredLeverageCap, setPreferredLeverageCap] = useState(String(lev?.preferredLeverageCap ?? 10));
+  const [preferredLeverageCap, setPreferredLeverageCap] = useState(String(lev?.preferredLeverageCap ?? 200));
   const [marginCallWarningPct, setMarginCallWarningPct] = useState(String(lev?.marginCallWarningPct ?? 120));
   const [autoReduceMarginBufferPct, setAutoReduceMarginBufferPct] = useState(
     String(lev?.autoReduceMarginBufferPct ?? 140)
@@ -398,6 +400,8 @@ export function TradingAutomationSettingsView() {
   const [respectBrokerMaxLeverage, setRespectBrokerMaxLeverage] = useState(
     lev?.respectBrokerMaxLeverage ?? true
   );
+  const [hedgingMode, setHedgingMode] = useState<boolean>(brokerPrefs?.hedgingMode ?? false);
+  const [brokerLeverages, setBrokerLeverages] = useState<Record<string, number>>({});
 
   useEffect(() => {
     if (!td || !ind || !cap || !lev) return;
@@ -416,6 +420,16 @@ export function TradingAutomationSettingsView() {
     setAutoReduceMarginBufferPct(String(lev.autoReduceMarginBufferPct));
     setRespectBrokerMaxLeverage(lev.respectBrokerMaxLeverage ?? true);
   }, [td, ind, cap, lev]);
+
+  useEffect(() => {
+    if (!brokerPrefs) return;
+    setHedgingMode(brokerPrefs.hedgingMode);
+    const next: Record<string, number> = {};
+    for (const [k, opt] of Object.entries(brokerPrefs.leverages)) {
+      if (opt) next[k] = opt.current;
+    }
+    setBrokerLeverages(next);
+  }, [brokerPrefs]);
 
   if (!snapshot || !td || !ind || !cap || !lev) return null;
 
@@ -634,7 +648,7 @@ export function TradingAutomationSettingsView() {
             {snapshot.instruments.length > 0 && (
               <div className="border border-[var(--border-subtle)] rounded overflow-hidden">
                 <div className="px-3 py-2 bg-[var(--bg-surface-elevated)] border-b border-[var(--border-subtle)] font-semibold text-[11px]">
-                  Live Broker Max vs Effective Leverage Preview (Cap = {Number(preferredLeverageCap) || lev.preferredLeverageCap}x)
+                  Live Broker Max vs Effective Leverage Preview (Cap = {Number(preferredLeverageCap) || lev.preferredLeverageCap}:1)
                 </div>
                 <table className="w-full text-[11px] font-mono tabular-nums">
                   <thead>
@@ -659,11 +673,11 @@ export function TradingAutomationSettingsView() {
                         return (
                           <tr key={inst.instrumentId} className="border-b border-[var(--border-subtle)]/40">
                             <td className="py-1.5 px-3 font-semibold">{inst.brokerEpic}</td>
-                            <td className="py-1.5 px-3 text-right">{bMax}x</td>
+                            <td className="py-1.5 px-3 text-right">{bMax}:1</td>
                             <td className="py-1.5 px-3 text-right">{inst.spec.marginFactorPct.toFixed(2)}%</td>
-                            <td className="py-1.5 px-3 text-right">{capVal}x</td>
+                            <td className="py-1.5 px-3 text-right">{capVal}:1</td>
                             <td className="py-1.5 px-3 text-right text-[var(--accent-teal)] font-bold">
-                              {eff.toFixed(2)}x
+                              {eff}:1
                             </td>
                             <td className="py-1.5 px-3 text-right">{effMarginPct.toFixed(2)}%</td>
                           </tr>
@@ -694,8 +708,133 @@ export function TradingAutomationSettingsView() {
               }
               className="px-4 py-2 font-semibold rounded-md border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-elevated)]"
             >
-              Save Leverage & Margin
+              Save Leverage &amp; Margin
             </button>
+          </div>
+
+          {/* Capital.com Live Broker Trading Options (Normal/Hedging Mode & Asset-Class Leverage) */}
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-5 space-y-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-sm font-semibold">
+                  Capital.com Trading Options ({activeEnv})
+                </h2>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Synced with Capital.com /accounts/preferences — sets hedging mode and per-asset leverage (e.g. 200:1 Forex/Indices/Commodities, 20:1 Shares/Crypto).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  runAction(() => api.syncBrokerLeverage(), 'Refreshed Capital.com trading options & leverage')
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--border-subtle)] hover:border-[var(--accent-teal)] font-medium"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Refresh from Broker
+              </button>
+            </div>
+
+            {!brokerPrefs ? (
+              <div className="p-3 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+                Connect your Capital.com {activeEnv} API session and click Refresh from Broker to view and update live account leverage ratios &amp; trading mode.
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  <div>
+                    <div className="font-semibold">Trading Mode</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Normal mode nets opposing positions; Hedging mode allows simultaneous BUY &amp; SELL trades.
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 bg-[var(--bg-surface)] p-1 rounded border border-[var(--border-subtle)]">
+                    <button
+                      type="button"
+                      onClick={() => setHedgingMode(false)}
+                      className={`px-3 py-1 rounded font-medium whitespace-nowrap ${
+                        !hedgingMode
+                          ? 'bg-[var(--bg-surface-elevated)] text-[var(--accent-teal)] font-semibold'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      Normal mode
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHedgingMode(true)}
+                      className={`px-3 py-1 rounded font-medium whitespace-nowrap ${
+                        hedgingMode
+                          ? 'bg-[var(--bg-surface-elevated)] text-[var(--accent-gold)] font-semibold'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      Hedging mode
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {Object.entries(brokerPrefs.leverages).map(([key, opt]) => {
+                    if (!opt) return null;
+                    const selectedVal = brokerLeverages[key] ?? opt.current;
+                    const choices = Array.from(new Set([...(opt.available ?? []), selectedVal])).sort(
+                      (a, b) => b - a
+                    );
+                    const prettyLabel = key
+                      .replace(/_/g, ' ')
+                      .toLowerCase()
+                      .replace(/\b\w/g, (c) => c.toUpperCase());
+                    return (
+                      <div
+                        key={key}
+                        className="p-3 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)] space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-medium text-[var(--text-secondary)]">{prettyLabel}</span>
+                          <span className="font-mono text-[11px] text-[var(--accent-teal)] font-semibold">
+                            {selectedVal}:1
+                          </span>
+                        </div>
+                        <select
+                          value={selectedVal}
+                          onChange={(e) =>
+                            setBrokerLeverages((prev) => ({
+                              ...prev,
+                              [key]: Number(e.target.value),
+                            }))
+                          }
+                          className="w-full px-2.5 py-1.5 font-mono text-xs rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                        >
+                          {choices.map((ratio) => (
+                            <option key={ratio} value={ratio}>
+                              {ratio}:1
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    runAction(
+                      () =>
+                        api.updateAccountPreferences({
+                          hedgingMode,
+                          leverages: brokerLeverages,
+                        }),
+                      `Saved Capital.com ${activeEnv} trading options`
+                    )
+                  }
+                  className="px-4 py-2 font-semibold rounded-md bg-[var(--accent-gold)] text-[var(--accent-gold-fg)]"
+                >
+                  Save Broker Trading Options
+                </button>
+              </>
+            )}
           </div>
 
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-5 space-y-4 text-xs">

@@ -10,7 +10,7 @@ import {
   generateGeminiAiBrief,
   runAtieAnalysis,
 } from './server/atieEngine.ts';
-import { CapitalComAdapter } from './server/capitalAdapter.ts';
+import { CapitalComAdapter, defaultLeverageForAssetClass } from './server/capitalAdapter.ts';
 import { MarketFeedStore } from './server/marketFeed.ts';
 import { RiskAndOmsEngine } from './server/riskAndOms.ts';
 import { StateStore } from './server/store.ts';
@@ -89,11 +89,14 @@ const capitalAdapter = new CapitalComAdapter();
 const riskOms = new RiskAndOmsEngine(store, marketFeed, capitalAdapter);
 
 function mergeBrokerInstruments(incoming: Instrument[]): void {
+  const cfdIncoming = incoming.filter(
+    (i) => i.contractType === 'CFD' || i.contractType === 'ROLLING_CASH' || i.contractType === 'DATED_CFD'
+  );
   const existingMap = new Map(store.state.instruments.map((i) => [i.brokerEpic, i]));
   const hasAnyWatchlist = store.state.instruments.some((i) => i.inWatchlist);
 
-  for (let idx = 0; idx < incoming.length; idx++) {
-    const inst = incoming[idx];
+  for (let idx = 0; idx < cfdIncoming.length; idx++) {
+    const inst = cfdIncoming[idx];
     const existing = existingMap.get(inst.brokerEpic);
     if (!existing) {
       if (!hasAnyWatchlist && idx < 6) {
@@ -112,6 +115,7 @@ function mergeBrokerInstruments(incoming: Instrument[]): void {
       existing.marketStatus = inst.marketStatus;
       existing.accountEligibility = inst.accountEligibility;
       existing.eligibilityReason = inst.eligibilityReason;
+      if (inst.quoteCurrency) existing.quoteCurrency = inst.quoteCurrency;
       const incomingIsAuthoritativeDetail = inst.eligibilityReason.startsWith('Verified dealing rules');
       const existingIsAuthoritativeDetail = existing.eligibilityReason.startsWith('Verified dealing rules');
       if (incomingIsAuthoritativeDetail) {
@@ -120,6 +124,9 @@ function mergeBrokerInstruments(incoming: Instrument[]): void {
         if (!existingIsAuthoritativeDetail) {
           existing.spec.leverageMax = inst.spec.leverageMax;
           existing.spec.marginFactorPct = inst.spec.marginFactorPct;
+          existing.spec.minDealSize = inst.spec.minDealSize;
+          existing.spec.maxDealSize = inst.spec.maxDealSize;
+          existing.spec.sizeIncrement = inst.spec.sizeIncrement;
         }
         existing.spec.verifiedAt = inst.spec.verifiedAt;
       }
@@ -160,6 +167,10 @@ function buildSnapshot(): WorkstationSnapshot {
     activeEnvironment: activeEnv,
     activeMode: state.activeMode,
     accounts: state.accounts,
+    brokerPreferences: {
+      DEMO: capitalAdapter.getCachedPreferences('DEMO'),
+      LIVE: capitalAdapter.getCachedPreferences('LIVE'),
+    },
     vaultStatus: state.vaultStatus,
     instruments: state.instruments,
     quotes: activeQuotes,
@@ -187,6 +198,7 @@ function buildSnapshot(): WorkstationSnapshot {
     emergency: state.emergency,
     workspaces: state.workspaces,
     activeWorkspaceId: state.activeWorkspaceId,
+    atieConfig: state.atieConfig,
     serviceHealth: [
       {
         service: 'Backend API & Realtime Gateway',
@@ -413,6 +425,13 @@ async function startServer() {
       amendCancel: 'ENABLED',
       readDealsPositions: 'ENABLED',
     };
+
+    // Hydrate Capital.com account leverage & hedging preferences before fetching instruments
+    try {
+      await capitalAdapter.fetchAccountPreferences(environment);
+    } catch {
+      // Non-fatal; asset-class defaults match Capital.com 200:1 / 20:1 schedule
+    }
 
     const { instruments, quotes } = await capitalAdapter.fetchMarkets(environment);
     mergeBrokerInstruments(instruments);
@@ -657,6 +676,116 @@ async function startServer() {
     }
   });
 
+  app.get('/api/v1/markets/search', async (req, res) => {
+    const env = store.state.activeEnvironment;
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const categoryRaw = typeof req.query.category === 'string' ? req.query.category.trim().toUpperCase() : 'ALL';
+    const validCategories = new Set([
+      'ALL',
+      'CFD',
+      'COMMODITY',
+      'INDEX',
+      'CURRENCY',
+      'CRYPTO',
+      'EQUITY',
+      'ETF',
+      'BOND',
+      'INTEREST_RATE',
+    ]);
+    const category = (validCategories.has(categoryRaw) ? categoryRaw : 'ALL') as AssetClass | 'CFD' | 'ALL';
+
+    const localMatches = store.state.instruments.filter((inst) => {
+      if (category !== 'ALL' && category !== 'CFD' && inst.assetClass !== category) return false;
+      if (!q) return true;
+      const needle = q.toLowerCase();
+      return (
+        inst.brokerEpic.toLowerCase().includes(needle) ||
+        inst.normalizedSymbol.toLowerCase().includes(needle) ||
+        inst.displayName.toLowerCase().includes(needle) ||
+        inst.underlyingKind.toLowerCase().includes(needle) ||
+        inst.assetClass.toLowerCase().includes(needle)
+      );
+    });
+
+    if (!capitalAdapter.hasActiveSession(env)) {
+      const quoteMap: Record<string, ReturnType<typeof marketFeed.getQuote>> = {};
+      for (const inst of localMatches.slice(0, 120)) {
+        quoteMap[inst.brokerEpic] = marketFeed.getQuote(env, inst.brokerEpic);
+      }
+      res.json({
+        environment: env,
+        source: 'CACHED',
+        query: q,
+        category,
+        instruments: localMatches.slice(0, 120),
+        quotes: quoteMap,
+      });
+      return;
+    }
+
+    try {
+      // Query live Capital.com CFD market index directly when searching or browsing a category
+      const shouldQueryBroker = q.length > 0 || category !== 'ALL' || localMatches.length < 25;
+      let brokerInstruments: Instrument[] = [];
+      if (shouldQueryBroker) {
+        const fetched = await capitalAdapter.fetchMarkets(
+          env,
+          q || undefined,
+          undefined,
+          category
+        );
+        mergeBrokerInstruments(fetched.instruments);
+        for (const quote of fetched.quotes) {
+          marketFeed.upsertQuote(env, quote);
+        }
+        brokerInstruments = fetched.instruments;
+      }
+
+      // Combine live Capital.com results first, then deduplicate with any local matches
+      const mergedMap = new Map<string, Instrument>();
+      for (const inst of brokerInstruments) {
+        if (category === 'ALL' || category === 'CFD' || inst.assetClass === category) {
+          mergedMap.set(inst.brokerEpic, inst);
+        }
+      }
+      for (const inst of localMatches) {
+        if (!mergedMap.has(inst.brokerEpic)) {
+          mergedMap.set(inst.brokerEpic, inst);
+        }
+      }
+      const results = Array.from(mergedMap.values()).slice(0, 150);
+      const quoteMap: Record<string, ReturnType<typeof marketFeed.getQuote>> = {};
+      for (const inst of results) {
+        quoteMap[inst.brokerEpic] = marketFeed.getQuote(env, inst.brokerEpic);
+      }
+      if (brokerInstruments.length > 0) {
+        store.save();
+      }
+      res.json({
+        environment: env,
+        source: `CAPITAL_${env}`,
+        query: q,
+        category,
+        instruments: results,
+        quotes: quoteMap,
+      });
+    } catch (err) {
+      const quoteMap: Record<string, ReturnType<typeof marketFeed.getQuote>> = {};
+      for (const inst of localMatches.slice(0, 120)) {
+        quoteMap[inst.brokerEpic] = marketFeed.getQuote(env, inst.brokerEpic);
+      }
+      res.json({
+        environment: env,
+        source: 'CACHED_FALLBACK',
+        query: q,
+        category,
+        instruments: localMatches.slice(0, 120),
+        quotes: quoteMap,
+        warning: err instanceof Error ? err.message : 'Live Capital.com search temporarily unavailable',
+      });
+    }
+  });
+
   app.get('/api/v1/instruments/:epic/details', async (req, res) => {
     const env = store.state.activeEnvironment;
     const epic = String(req.params.epic);
@@ -670,7 +799,9 @@ async function startServer() {
       if (detail.quote) {
         marketFeed.upsertQuote(env, detail.quote);
       }
+      startCapitalStream(env);
       store.save();
+      broadcast({ type: 'SNAPSHOT_UPDATED' });
       res.json(detail);
     } catch (err) {
       res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to load market detail' });
@@ -741,9 +872,9 @@ async function startServer() {
         actor: 'Operator',
         domain: 'BROKER',
         environment: env,
-        action: 'CATALOGUE_SYNCED',
+        action: 'CFD_MARKETS_SYNCED',
         correlationId: `sync-${Date.now()}`,
-        summary: `Synced ${instruments.length} real markets from Capital.com ${env}${
+        summary: `Synced ${instruments.length} Capital.com CFD markets (${env})${
           searchTerm ? ` (query: "${searchTerm}")` : category && category !== 'ALL' ? ` (${category})` : ''
         }`,
       });
@@ -752,7 +883,7 @@ async function startServer() {
       res.json({ synced: instruments.length, total: store.state.instruments.length, source: `CAPITAL_${env}` });
     } catch (err) {
       res.status(502).json({
-        error: err instanceof Error ? err.message : 'Capital.com catalogue sync failed',
+        error: err instanceof Error ? err.message : 'Capital.com CFD sync failed',
       });
     }
   });
@@ -787,6 +918,75 @@ async function startServer() {
       res.json({ ok: true, accountId });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Sub-account switch failed' });
+    }
+  });
+
+  app.get('/api/v1/accounts/preferences', async (_req, res) => {
+    const env = store.state.activeEnvironment;
+    if (!capitalAdapter.hasActiveSession(env)) {
+      res.status(400).json({ error: `Capital.com ${env} session is not authenticated` });
+      return;
+    }
+    try {
+      const preferences = await capitalAdapter.fetchAccountPreferences(env);
+      res.json({ environment: env, preferences });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to fetch Capital.com account preferences',
+      });
+    }
+  });
+
+  app.put('/api/v1/accounts/preferences', requireOperatorAuth, async (req, res) => {
+    const env = store.state.activeEnvironment;
+    if (!capitalAdapter.hasActiveSession(env)) {
+      res.status(400).json({ error: `Capital.com ${env} session is not authenticated` });
+      return;
+    }
+    const { hedgingMode, leverages } = (req.body ?? {}) as {
+      hedgingMode?: boolean;
+      leverages?: Record<string, number>;
+    };
+    const sanitizedLeverages: Record<string, number> = {};
+    if (leverages && typeof leverages === 'object') {
+      for (const [k, v] of Object.entries(leverages)) {
+        const num = Number(v);
+        if (!Number.isFinite(num) || num < 1 || num > 500) {
+          res.status(400).json({ error: `Invalid leverage ratio for ${k}: must be between 1 and 500` });
+          return;
+        }
+        sanitizedLeverages[k] = num;
+      }
+    }
+    try {
+      const preferences = await capitalAdapter.updateAccountPreferences(env, {
+        ...(typeof hedgingMode === 'boolean' ? { hedgingMode } : {}),
+        ...(Object.keys(sanitizedLeverages).length > 0 ? { leverages: sanitizedLeverages } : {}),
+      });
+      // Re-align cached instrument leverage & margin specs with updated Capital.com preferences
+      for (const inst of store.state.instruments) {
+        const acctLev = capitalAdapter.getPreferredLeverageForAssetClass(env, inst.assetClass);
+        if (acctLev) {
+          const lev = defaultLeverageForAssetClass(inst.assetClass, inst.brokerEpic, acctLev);
+          inst.spec.leverageMax = lev.leverageMax;
+          inst.spec.marginFactorPct = lev.marginFactorPct;
+        }
+      }
+      store.appendAudit({
+        actor: 'Owner',
+        domain: 'CONFIG',
+        environment: env,
+        action: 'BROKER_PREFERENCES_UPDATED',
+        correlationId: `prefs-${Date.now()}`,
+        summary: `Updated Capital.com ${env} preferences (hedging=${preferences.hedgingMode})`,
+      });
+      store.save();
+      broadcast({ type: 'SNAPSHOT_UPDATED' });
+      res.json({ environment: env, preferences });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to update Capital.com preferences',
+      });
     }
   });
 
@@ -995,6 +1195,20 @@ async function startServer() {
     store.state.activeMode = environment === 'LIVE' ? 'CAPITAL_LIVE' : 'CAPITAL_DEMO';
     if (capitalAdapter.hasActiveSession(environment)) {
       try {
+        try {
+          await capitalAdapter.fetchAccountPreferences(environment);
+        } catch {
+          // Non-fatal
+        }
+        const existingQuotes = Object.keys(marketFeed.getAllQuotes(environment)).length;
+        if (existingQuotes < 5 || store.state.instruments.length === 0) {
+          const { instruments, quotes } = await capitalAdapter.fetchMarkets(environment);
+          mergeBrokerInstruments(instruments);
+          for (const q of quotes) {
+            marketFeed.upsertQuote(environment, q);
+          }
+        }
+        startCapitalStream(environment);
         await riskOms.reconcileBrokerState(environment);
       } catch {
         // Keep switch responsive even if transient network lag
@@ -1313,7 +1527,7 @@ async function startServer() {
     const strat = store.state.strategies.find((s) => s.strategyId === strategyId);
     const inst = store.state.instruments.find((i) => i.brokerEpic === epic);
     if (!strat || !inst) {
-      res.status(404).json({ error: 'Strategy or instrument not found in Capital.com catalogue' });
+      res.status(404).json({ error: 'Strategy or CFD instrument not found in Capital.com markets' });
       return;
     }
     try {
@@ -1368,7 +1582,7 @@ async function startServer() {
       return;
     }
     if (!inst) {
-      res.status(404).json({ error: `Instrument ${targetEpic || 'N/A'} not found in Capital.com catalogue` });
+      res.status(404).json({ error: `CFD instrument ${targetEpic || 'N/A'} not found in Capital.com markets` });
       return;
     }
 
@@ -1396,6 +1610,7 @@ async function startServer() {
         environment: env,
         instrument: inst,
         quote,
+        allQuotes: marketFeed.getAllQuotes(env),
         candles,
         higherTfCandles: higherCandles,
         resolution: resChoice,
@@ -1465,6 +1680,7 @@ async function startServer() {
         environment: env,
         instrument: inst,
         quote,
+        allQuotes: marketFeed.getAllQuotes(env),
         candles,
         resolution: resChoice,
         account,
@@ -1477,11 +1693,82 @@ async function startServer() {
     }
   });
 
+  app.put('/api/v1/ai/config', requireOperatorAuth, (req, res) => {
+    const body = (req.body ?? {}) as Partial<{
+      enabled: boolean;
+      autoExecute: boolean;
+      resolution: CandleResolution;
+      maxConcurrentPositions: number;
+      cooldownMinutes: number;
+      monitoredEpics: string[];
+    }>;
+    const cfg = store.state.atieConfig;
+    const allowedResolutions: CandleResolution[] = [
+      'MINUTE',
+      'MINUTE_5',
+      'MINUTE_15',
+      'HOUR',
+      'HOUR_4',
+      'DAY',
+    ];
+    if (typeof body.enabled === 'boolean') cfg.enabled = body.enabled;
+    if (typeof body.autoExecute === 'boolean') cfg.autoExecute = body.autoExecute;
+    if (body.resolution && allowedResolutions.includes(body.resolution)) {
+      cfg.resolution = body.resolution;
+    }
+    if (typeof body.maxConcurrentPositions === 'number') {
+      if (!Number.isInteger(body.maxConcurrentPositions) || body.maxConcurrentPositions < 1 || body.maxConcurrentPositions > 10) {
+        res.status(400).json({ error: 'maxConcurrentPositions must be an integer between 1 and 10' });
+        return;
+      }
+      cfg.maxConcurrentPositions = body.maxConcurrentPositions;
+    }
+    if (typeof body.cooldownMinutes === 'number') {
+      if (!Number.isFinite(body.cooldownMinutes) || body.cooldownMinutes < 1 || body.cooldownMinutes > 240) {
+        res.status(400).json({ error: 'cooldownMinutes must be between 1 and 240' });
+        return;
+      }
+      cfg.cooldownMinutes = Math.round(body.cooldownMinutes);
+    }
+    if (Array.isArray(body.monitoredEpics)) {
+      cfg.monitoredEpics = Array.from(
+        new Set(body.monitoredEpics.map((e) => String(e).trim().toUpperCase()).filter(Boolean))
+      ).slice(0, 12);
+    }
+    store.appendAudit({
+      actor: 'Owner',
+      domain: 'CONFIG',
+      environment: store.state.activeEnvironment,
+      action: 'ATIE_AUTONOMOUS_CONFIG_UPDATED',
+      correlationId: `atie-cfg-${Date.now()}`,
+      summary: `ATIE autonomous engine ${cfg.enabled ? 'ENABLED' : 'PAUSED'} · Auto-Trade ${
+        cfg.autoExecute ? 'ON' : 'OFF'
+      } · ${cfg.resolution} · Max concurrent ${cfg.maxConcurrentPositions}`,
+    });
+    store.save();
+    broadcast({ type: 'SNAPSHOT_UPDATED' });
+    res.json({ atieConfig: cfg });
+  });
+
+  app.post('/api/v1/ai/run-cycle', requireOperatorAuth, async (_req, res) => {
+    try {
+      const result = await runAtieAutonomousCycle('MANUAL_TRIGGER');
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'ATIE autonomous cycle failed' });
+    }
+  });
+
   app.post('/api/v1/leverage/sync-broker', requireOperatorAuth, async (_req, res) => {
     const env = store.state.activeEnvironment;
     if (!capitalAdapter.hasActiveSession(env)) {
       res.status(400).json({ error: `Capital.com ${env} session required to sync broker leverage rules` });
       return;
+    }
+    try {
+      await capitalAdapter.fetchAccountPreferences(env);
+    } catch {
+      // Non-fatal if endpoint temporarily unavailable
     }
     const targetEpics = Array.from(
       new Set([
@@ -1508,9 +1795,19 @@ async function startServer() {
         }
       }
     }
+    // Also update any remaining cached instruments that only had fallback leverage
+    for (const inst of store.state.instruments) {
+      if (!inst.eligibilityReason.startsWith('Verified dealing rules')) {
+        const acctLev = capitalAdapter.getPreferredLeverageForAssetClass(env, inst.assetClass);
+        const lev = defaultLeverageForAssetClass(inst.assetClass, inst.brokerEpic, acctLev);
+        inst.spec.leverageMax = lev.leverageMax;
+        inst.spec.marginFactorPct = lev.marginFactorPct;
+      }
+    }
+    await riskOms.reconcileBrokerState(env);
     store.save();
     broadcast({ type: 'SNAPSHOT_UPDATED' });
-    res.json({ synced });
+    res.json({ synced, totalEpics: targetEpics.length });
   });
 
   app.post('/api/v1/signals/:signalId/execute', requireOperatorAuth, async (req, res) => {
@@ -2080,6 +2377,11 @@ async function startServer() {
       }
 
       const env = store.state.activeEnvironment;
+      const envEntryBlocked =
+        store.state.emergency.globalNewEntriesBlocked ||
+        (env === 'DEMO' && store.state.emergency.demoNewEntriesBlocked) ||
+        (env === 'LIVE' && store.state.emergency.liveNewEntriesBlocked);
+
       if (!capitalAdapter.hasActiveSession(env)) {
         if (stateChanged) {
           store.save();
@@ -2087,7 +2389,7 @@ async function startServer() {
         }
         return;
       }
-      if (!store.state.riskPolicy[env].allowAutomatedTrading || store.state.emergency.globalNewEntriesBlocked) {
+      if (!store.state.riskPolicy[env].allowAutomatedTrading || envEntryBlocked) {
         if (stateChanged) {
           store.save();
           broadcast({ type: 'SNAPSHOT_UPDATED' });
@@ -2221,6 +2523,244 @@ async function startServer() {
       isScanningSignals = false;
     }
   }, 18_000);
+
+  // Atheer AI (ATIE) Autonomous Trading Cycle (every 25 seconds & manual trigger)
+  let isRunningAtieCycle = false;
+  async function runAtieAutonomousCycle(triggerSource: 'SCHEDULED' | 'MANUAL_TRIGGER') {
+    if (isRunningAtieCycle) {
+      return { executed: 0, evaluated: 0, skipped: 'Cycle already running' };
+    }
+    const cfg = store.state.atieConfig;
+    const env = store.state.activeEnvironment;
+    if (!cfg.enabled && triggerSource === 'SCHEDULED') {
+      return { executed: 0, evaluated: 0, skipped: 'ATIE autonomous engine paused' };
+    }
+    if (!capitalAdapter.hasActiveSession(env)) {
+      if (triggerSource === 'MANUAL_TRIGGER') {
+        throw new Error(`Authenticate Capital.com ${env} session in API Vault before running ATIE`);
+      }
+      return { executed: 0, evaluated: 0, skipped: `No active ${env} session` };
+    }
+
+    const emergencyBlocked =
+      store.state.emergency.globalNewEntriesBlocked ||
+      (env === 'DEMO' && store.state.emergency.demoNewEntriesBlocked) ||
+      (env === 'LIVE' && store.state.emergency.liveNewEntriesBlocked);
+    if (!store.state.riskPolicy[env].allowAutomatedTrading || emergencyBlocked) {
+      return {
+        executed: 0,
+        evaluated: 0,
+        skipped: emergencyBlocked ? 'Emergency entry halt active' : `Automated trading disabled in ${env} Risk Policy`,
+      };
+    }
+
+    isRunningAtieCycle = true;
+    let evaluated = 0;
+    let executed = 0;
+    try {
+      const nowMs = Date.now();
+      cfg.lastScanAt = new Date(nowMs).toISOString();
+      const activeAccount = store.state.accounts.find((a) => a.environment === env);
+      const canAutoTradeEnv = env === 'DEMO' || Boolean(activeAccount?.liveArmed);
+
+      const candidateEpics = Array.from(
+        new Set(
+          cfg.monitoredEpics.length > 0
+            ? cfg.monitoredEpics
+            : [
+                ...store.state.instruments.filter((i) => i.inWatchlist).map((i) => i.brokerEpic),
+                'GOLD',
+                'BTCUSD',
+                'EURUSD',
+                'US500',
+                'OIL_CRUDE',
+              ]
+        )
+      ).slice(0, 8);
+
+      const higherRes: CandleResolution =
+        cfg.resolution === 'MINUTE' || cfg.resolution === 'MINUTE_5' || cfg.resolution === 'MINUTE_15'
+          ? 'HOUR'
+          : 'DAY';
+
+      for (const epic of candidateEpics) {
+        const inst = store.state.instruments.find((i) => i.brokerEpic === epic);
+        if (!inst) continue;
+
+        const openAtiePositions = store.state.positions.filter(
+          (p) => p.environment === env && p.status === 'OPEN' && p.strategyId === 'ATIE-AUTO'
+        );
+        if (openAtiePositions.length >= cfg.maxConcurrentPositions) {
+          break;
+        }
+
+        const hasOpenOnEpic = store.state.positions.some(
+          (p) => p.environment === env && p.brokerEpic === epic && p.status === 'OPEN'
+        );
+        if (hasOpenOnEpic) continue;
+
+        // Cooldown guard per epic + environment to avoid overtrading
+        const lastExec = cfg.recentDecisions.find(
+          (d) =>
+            d.environment === env &&
+            d.epic === epic &&
+            d.executionStatus === 'EXECUTED' &&
+            nowMs - Date.parse(d.timestamp) < cfg.cooldownMinutes * 60_000
+        );
+        if (lastExec) continue;
+
+        let quote = marketFeed.getQuote(env, epic);
+        if (!quote || nowMs - Date.parse(quote.ingestedAt) > store.state.riskPolicy[env].maxQuoteAgeMs) {
+          try {
+            const detail = await capitalAdapter.fetchMarketDetail(env, epic);
+            mergeBrokerInstruments([detail.instrument]);
+            if (detail.quote) {
+              marketFeed.upsertQuote(env, detail.quote);
+              quote = detail.quote;
+            }
+          } catch {
+            // Keep existing quote if REST refresh fails
+          }
+        }
+        if (!quote || quote.quality !== 'VALID') continue;
+
+        let candles = marketFeed.getCandles(env, epic, cfg.resolution, 30_000);
+        if (!candles || candles.length < 60) {
+          try {
+            candles = await capitalAdapter.fetchPrices(env, epic, cfg.resolution, 140);
+            candles.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+            marketFeed.setCandles(env, epic, cfg.resolution, candles);
+          } catch {
+            continue;
+          }
+        }
+        if (candles.length < 60) continue;
+
+        let higherCandles = marketFeed.getCandles(env, epic, higherRes, 120_000);
+        if (!higherCandles) {
+          try {
+            higherCandles = await capitalAdapter.fetchPrices(env, epic, higherRes, 70);
+            higherCandles.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+            marketFeed.setCandles(env, epic, higherRes, higherCandles);
+          } catch {
+            higherCandles = [];
+          }
+        }
+
+        const analysis = runAtieAnalysis({
+          state: store.state,
+          environment: env,
+          instrument: inst,
+          quote,
+          allQuotes: marketFeed.getAllQuotes(env),
+          candles,
+          higherTfCandles: higherCandles,
+          resolution: cfg.resolution,
+          account: activeAccount,
+        });
+        evaluated += 1;
+
+        let executionStatus: 'EXECUTED' | 'RISK_BLOCKED' | 'DISARMED_WAIT' | 'SKIPPED' | 'SIGNAL_ONLY' =
+          'SKIPPED';
+        let linkedCommandId: string | null = null;
+        let summary = analysis.verdictReason;
+
+        if (analysis.verdict === 'ACTIONABLE_PROPOSAL' && analysis.proposal) {
+          if (!cfg.autoExecute) {
+            executionStatus = 'SIGNAL_ONLY';
+          } else if (!canAutoTradeEnv || !activeAccount) {
+            executionStatus = 'DISARMED_WAIT';
+            summary = 'Actionable ATIE setup waiting for owner LIVE arming confirmation.';
+          } else {
+            let preflight = await riskOms.evaluatePreflight({
+              environment: env,
+              accountId: activeAccount.accountId,
+              instrumentId: inst.instrumentId,
+              origin: 'STRATEGY',
+              strategyId: 'ATIE-AUTO',
+              direction: analysis.proposal.direction,
+              orderType: 'MARKET',
+              requestedSize: analysis.proposal.suggestedSize,
+              stopLoss: analysis.proposal.stopLoss,
+              takeProfit: analysis.proposal.takeProfit,
+            });
+            if (
+              preflight.decision !== 'APPROVE' &&
+              preflight.recommendedSize >= inst.spec.minDealSize &&
+              preflight.recommendedSize !== analysis.proposal.suggestedSize
+            ) {
+              preflight = await riskOms.evaluatePreflight({
+                environment: env,
+                accountId: activeAccount.accountId,
+                instrumentId: inst.instrumentId,
+                origin: 'STRATEGY',
+                strategyId: 'ATIE-AUTO',
+                direction: analysis.proposal.direction,
+                orderType: 'MARKET',
+                requestedSize: preflight.recommendedSize,
+                stopLoss: analysis.proposal.stopLoss,
+                takeProfit: analysis.proposal.takeProfit,
+              });
+            }
+
+            if (preflight.decision === 'APPROVE' && preflight.approvalId) {
+              try {
+                const order = await riskOms.executeApprovedOrder(preflight.approvalId, 'ATIE-AUTO');
+                executionStatus = 'EXECUTED';
+                linkedCommandId = order.commandId;
+                executed += 1;
+                summary = `Executed ${order.direction} ${order.size} ${epic} @ ${order.executedPrice ?? order.requestedPrice} (${order.state})`;
+                store.pushNotification({
+                  category: 'STRATEGY',
+                  severity: 'INFO',
+                  environment: env,
+                  title: `ATIE Auto-Trade: ${order.direction} ${epic}`,
+                  message: summary,
+                });
+              } catch (err) {
+                executionStatus = 'RISK_BLOCKED';
+                summary = err instanceof Error ? err.message : 'Broker order submission failed';
+              }
+            } else {
+              executionStatus = 'RISK_BLOCKED';
+              summary = `Risk Preflight blocked: ${preflight.reasons.join('; ') || 'Risk limit'}`;
+            }
+          }
+        }
+
+        // Only log actionable events or manual trigger evaluations to avoid spamming identical WAIT rows
+        if (analysis.verdict === 'ACTIONABLE_PROPOSAL' || triggerSource === 'MANUAL_TRIGGER') {
+          cfg.recentDecisions.unshift({
+            decisionId: `atiedec-${crypto.randomBytes(4).toString('hex')}`,
+            timestamp: new Date().toISOString(),
+            environment: env,
+            epic,
+            resolution: cfg.resolution,
+            regime: analysis.regime,
+            verdict: analysis.verdict,
+            executionStatus,
+            direction: analysis.proposal?.direction ?? null,
+            size: analysis.proposal?.suggestedSize ?? null,
+            linkedCommandId,
+            summary,
+          });
+          if (cfg.recentDecisions.length > 40) cfg.recentDecisions.length = 40;
+        }
+      }
+
+      store.save();
+      broadcast({ type: 'SNAPSHOT_UPDATED' });
+      return { executed, evaluated };
+    } finally {
+      isRunningAtieCycle = false;
+    }
+  }
+
+  setInterval(() => {
+    runAtieAutonomousCycle('SCHEDULED').catch(() => {
+      // Tolerate transient poll failures
+    });
+  }, 25_000);
 
   // Mount Vite middleware in development, static dist in production
   if (process.env.NODE_ENV !== 'production') {

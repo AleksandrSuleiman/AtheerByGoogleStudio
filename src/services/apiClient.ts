@@ -1,7 +1,9 @@
 import type {
   AssetClass,
   AtieAnalysisSnapshot,
+  AtieAutonomousConfig,
   BacktestResult,
+  BrokerAccountPreferences,
   BrokerEnvironment,
   Candle,
   CandleResolution,
@@ -114,6 +116,19 @@ export const api = {
       `/api/v1/instruments/${encodeURIComponent(epic)}/details`
     ),
 
+  searchMarkets: (q: string, category: AssetClass | 'CFD' | 'ALL' = 'ALL') =>
+    apiFetch<{
+      environment: BrokerEnvironment;
+      source: string;
+      query: string;
+      category: string;
+      instruments: Instrument[];
+      quotes: Record<string, MarketQuote | undefined>;
+      warning?: string;
+    }>(
+      `/api/v1/markets/search?q=${encodeURIComponent(q)}&category=${encodeURIComponent(category)}`
+    ),
+
   toggleWatchlist: (instrumentId: string) =>
     apiFetch(`/api/v1/instruments/${encodeURIComponent(instrumentId)}/watchlist`, {
       method: 'POST',
@@ -130,6 +145,23 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ environment, accountId }),
     }),
+
+  getAccountPreferences: () =>
+    apiFetch<{ environment: BrokerEnvironment; preferences: BrokerAccountPreferences }>(
+      '/api/v1/accounts/preferences'
+    ),
+
+  updateAccountPreferences: (payload: {
+    hedgingMode?: boolean;
+    leverages?: Record<string, number>;
+  }) =>
+    apiFetch<{ environment: BrokerEnvironment; preferences: BrokerAccountPreferences }>(
+      '/api/v1/accounts/preferences',
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
 
   saveVaultCredentials: (payload: {
     environment: BrokerEnvironment;
@@ -254,6 +286,17 @@ export const api = {
     apiFetch<{ brief: string; analysisId: string }>('/api/v1/ai/gemini-brief', {
       method: 'POST',
       body: JSON.stringify({ epic, resolution }),
+    }),
+
+  updateAtieConfig: (payload: Partial<Pick<AtieAutonomousConfig, 'enabled' | 'autoExecute' | 'resolution' | 'maxConcurrentPositions' | 'cooldownMinutes' | 'monitoredEpics'>>) =>
+    apiFetch<{ atieConfig: AtieAutonomousConfig }>('/api/v1/ai/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  runAtieAutoCycle: () =>
+    apiFetch<{ executed: number; evaluated: number; skipped?: string }>('/api/v1/ai/run-cycle', {
+      method: 'POST',
     }),
 
   syncBrokerLeverage: () =>

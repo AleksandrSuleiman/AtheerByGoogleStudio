@@ -3,6 +3,8 @@ export type {
   AtieAgentName,
   AtieAgentReport,
   AtieAnalysisSnapshot,
+  AtieAutonomousConfig,
+  AtieAutonomousDecision,
   AtieOpportunityCheck,
   AudioAlertConfig,
   AuditEvent,
@@ -10,8 +12,10 @@ export type {
   BacktestTrade,
   BackupSnapshot,
   BrokerAccount,
+  BrokerAccountPreferences,
   BrokerConnectionMode,
   BrokerEnvironment,
+  BrokerLeverageOption,
   Candle,
   CandleResolution,
   CapitalAllocationConfig,
@@ -67,8 +71,6 @@ export type ScreenId =
   | 'overview'
   | 'trading_workspace'
   | 'market_watch'
-  | 'instrument_explorer'
-  | 'instrument_detail'
   | 'charting'
   | 'order_entry'
   | 'orders_execution'
@@ -121,8 +123,7 @@ export interface NavItemDef {
 export const NAV_ITEMS: NavItemDef[] = [
   { id: 'overview', label: 'Overview', specRef: 'ATP-UI-001/002', group: 'WORKSPACE', keywords: ['dashboard', 'summary', 'equity'] },
   { id: 'trading_workspace', label: 'Trading Workspace', specRef: 'ATP-UI-003', group: 'WORKSPACE', keywords: ['desk', 'dock', 'panels'] },
-  { id: 'market_watch', label: 'Market Watch', specRef: 'ATP-UI-005', group: 'WORKSPACE', keywords: ['quotes', 'watchlist', 'spread'] },
-  { id: 'instrument_explorer', label: 'Instrument Explorer', specRef: 'ATP-UI-006', group: 'WORKSPACE', keywords: ['catalogue', 'search', 'markets'] },
+  { id: 'market_watch', label: 'Capital.com CFDs', specRef: 'ATP-UI-005', group: 'WORKSPACE', keywords: ['cfds', 'quotes', 'watchlist', 'spread'] },
   { id: 'charting', label: 'Advanced Charting', specRef: 'ATP-UI-004', group: 'WORKSPACE', keywords: ['candles', 'indicators', 'ohlc'] },
   { id: 'workspace_manager', label: 'Workspace Manager', specRef: 'ATP-UI-041', group: 'WORKSPACE', keywords: ['presets', 'layouts'] },
   { id: 'workspace_editor', label: 'Workspace Editor', specRef: 'ATP-UI-042', group: 'WORKSPACE', keywords: ['drag', 'dock', 'customize'] },

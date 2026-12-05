@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, RefreshCw, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { InfoTip, Tooltip } from '../components/Tooltip.tsx';
 import { useTrading } from '../context/TradingContext.tsx';
 import { api } from '../services/apiClient.ts';
@@ -8,23 +8,56 @@ import type {
   OrderType,
   RiskPreflightResult,
 } from '../types/trading.ts';
+import { computeOrderPreview, stepDecimals } from '../utils/sizing.ts';
+
+type SizingInputMode = 'UNITS' | 'MARGIN' | 'RISK' | 'NOTIONAL';
 
 export function OrderEntryView() {
-  const { snapshot, selectedEpic, setSelectedEpic, runAction, setScreen, notify } = useTrading();
+  const {
+    snapshot,
+    selectedEpic,
+    setSelectedEpic,
+    setCommandPaletteOpen,
+    refreshSnapshot,
+    runAction,
+    setScreen,
+    notify,
+  } = useTrading();
   const [direction, setDirection] = useState<OrderDirection>('BUY');
   const [orderType, setOrderType] = useState<OrderType>('MARKET');
   const [size, setSize] = useState<string>(String(snapshot?.tradingDefaults?.defaultQuantity ?? 0.1));
+  const [sizingMode, setSizingMode] = useState<SizingInputMode>('UNITS');
+  const [sizingAmount, setSizingAmount] = useState<string>('50');
   const [limitPrice, setLimitPrice] = useState<string>('');
   const [stopLoss, setStopLoss] = useState<string>('');
   const [takeProfit, setTakeProfit] = useState<string>('');
   const [preflight, setPreflight] = useState<RiskPreflightResult | null>(null);
   const [checking, setChecking] = useState(false);
   const lastSyncedKeyRef = useRef<string>('');
+  const fetchedDetailsRef = useRef<Set<string>>(new Set());
 
   const env = snapshot?.activeEnvironment ?? 'DEMO';
   const account = snapshot?.accounts.find((a) => a.environment === env);
   const inst = snapshot?.instruments.find((i) => i.brokerEpic === selectedEpic);
   const quote = snapshot?.quotes[selectedEpic];
+  const sessionActive = Boolean(snapshot?.vaultStatus[env]?.sessionActive);
+
+  // Hydrate authentic Capital.com dealing bounds (minDealSize e.g. 0.0001 BTC, leverageMax, quoteCurrency)
+  useEffect(() => {
+    if (!sessionActive || !inst) return;
+    const key = `${env}:${inst.brokerEpic}`;
+    if (
+      (inst.eligibilityReason || '').includes('Verified dealing rules') ||
+      fetchedDetailsRef.current.has(key)
+    ) {
+      return;
+    }
+    fetchedDetailsRef.current.add(key);
+    void api
+      .getInstrumentDetails(inst.brokerEpic)
+      .then(() => refreshSnapshot())
+      .catch(() => {});
+  }, [env, inst, sessionActive, refreshSnapshot]);
 
   // Auto-populate safe Stop-Loss & Take-Profit suggestions when switching instrument or direction
   useEffect(() => {
@@ -52,21 +85,60 @@ export function OrderEntryView() {
     setPreflight(null);
   }, [selectedEpic, direction, quote]);
 
+  const preview = useMemo(() => {
+    if (!inst || !account || !snapshot) return null;
+    return computeOrderPreview({
+      inst,
+      quote,
+      direction,
+      orderType,
+      limitPrice: limitPrice ? Number(limitPrice) : undefined,
+      stopLoss: stopLoss ? Number(stopLoss) : undefined,
+      size: Number(size),
+      accountCurrency: account.currency,
+      equity: account.equity,
+      leverageCfg: snapshot.leverageMargin,
+      quotes: snapshot.quotes,
+    });
+  }, [inst, account, snapshot, quote, direction, orderType, limitPrice, stopLoss, size]);
+
   // Align order size safely to the selected instrument's dealing bounds when switching instruments
   useEffect(() => {
     if (!inst) return;
     const minSz = inst.spec.minDealSize || 0.01;
     const step = inst.spec.sizeIncrement || minSz;
     const current = Number(size);
-    const stepStr = step.toString();
-    const stepDec = stepStr.includes('.') ? Math.min(6, stepStr.split('.')[1].length) : 0;
+    const stepDec = stepDecimals(step);
     const safeDefault = Number(Math.max(minSz, step).toFixed(stepDec));
-    if (!Number.isFinite(current) || current < minSz || current > inst.spec.maxDealSize || (quote && current * quote.ask * (inst.spec.marginFactorPct / 100) > Math.max(50, (account?.equity ?? 1000) * 0.5))) {
+    const estMargin = preview ? preview.requiredMargin : 0;
+    if (
+      !Number.isFinite(current) ||
+      current < minSz ||
+      current > inst.spec.maxDealSize ||
+      (quote && estMargin > Math.max(50, (account?.equity ?? 1000) * 0.5))
+    ) {
       setSize(String(safeDefault));
+      setSizingMode('UNITS');
       setPreflight(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedEpic, inst?.instrumentId]);
+  }, [selectedEpic, inst?.instrumentId, inst?.spec.minDealSize, inst?.spec.sizeIncrement]);
+
+  // Recalculate Units dynamically whenever user types in Margin / Risk / Notional mode
+  const applySizingModeAmount = (mode: SizingInputMode, rawVal: string) => {
+    setSizingAmount(rawVal);
+    setPreflight(null);
+    if (!preview || !inst) return;
+    const amt = Number(rawVal);
+    if (!Number.isFinite(amt) || amt <= 0) return;
+    let computed = 0;
+    if (mode === 'MARGIN') computed = preview.unitsFromMargin(amt);
+    else if (mode === 'RISK') computed = preview.unitsFromRiskCash(amt);
+    else if (mode === 'NOTIONAL') computed = preview.unitsFromNotional(amt);
+    if (computed > 0) {
+      setSize(String(Math.max(inst.spec.minDealSize, computed)));
+    }
+  };
 
   if (!snapshot || !account) return null;
 
@@ -96,10 +168,10 @@ export function OrderEntryView() {
             </button>
             <button
               type="button"
-              onClick={() => runAction(() => api.syncInstruments(), 'Synced Capital.com markets')}
+              onClick={() => runAction(() => api.syncInstruments(), 'Synced Capital.com CFDs')}
               className="px-4 py-2 text-xs font-medium rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)]"
             >
-              Sync Catalogue
+              Sync Capital.com CFDs
             </button>
           </div>
         </div>
@@ -181,9 +253,19 @@ export function OrderEntryView() {
         <div className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-5 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                Instrument (Spec {inst.spec.specVersion})
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                  Instrument (Spec {inst.spec.specVersion})
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setCommandPaletteOpen(true)}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent-teal)] hover:underline"
+                >
+                  <Search className="w-3 h-3" />
+                  Search All CFDs
+                </button>
+              </div>
               <select
                 value={selectedEpic}
                 onChange={(e) => {
@@ -194,7 +276,7 @@ export function OrderEntryView() {
               >
                 {snapshot.instruments.map((i) => (
                   <option key={i.instrumentId} value={i.brokerEpic}>
-                    {i.brokerEpic} — {i.displayName} ({i.contractType})
+                    {i.brokerEpic} — {i.displayName} ({i.spec.leverageMax}:1)
                   </option>
                 ))}
               </select>
@@ -264,53 +346,185 @@ export function OrderEntryView() {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                Quantity (Step {inst.spec.sizeIncrement} · Min {inst.spec.minDealSize})
-              </label>
-              <input
-                type="number"
-                step={inst.spec.sizeIncrement}
-                min={inst.spec.minDealSize}
-                value={size}
-                onChange={(e) => {
-                  setSize(e.target.value);
-                  setPreflight(null);
-                }}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] outline-none focus:border-[var(--accent-gold)]"
-              />
+          {/* Capital.com Trade Size & Margin Calculator */}
+          <div className="space-y-2.5 p-3 rounded-md bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                Capital.com Size Mode (Step {inst.spec.sizeIncrement} · Min {inst.spec.minDealSize})
+              </span>
+              <div className="flex items-center gap-1 bg-[var(--bg-input)] p-0.5 rounded border border-[var(--border-subtle)]">
+                {(
+                  [
+                    { id: 'UNITS', label: 'Units' },
+                    { id: 'MARGIN', label: 'Margin $' },
+                    { id: 'RISK', label: 'Risk $' },
+                    { id: 'NOTIONAL', label: 'Notional $' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setSizingMode(m.id);
+                      if (m.id === 'MARGIN' && preview) {
+                        setSizingAmount(preview.requiredMargin.toFixed(2));
+                      } else if (m.id === 'RISK' && preview) {
+                        setSizingAmount(Math.max(1, preview.worstCaseRiskCash).toFixed(2));
+                      } else if (m.id === 'NOTIONAL' && preview) {
+                        setSizingAmount(preview.notional.toFixed(2));
+                      }
+                    }}
+                    className={`px-2 py-0.5 text-[11px] font-mono rounded whitespace-nowrap ${
+                      sizingMode === m.id
+                        ? 'bg-[var(--bg-surface)] text-[var(--accent-gold)] font-semibold'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {orderType !== 'MARKET' ? (
-              <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                  Trigger Level ({orderType})
-                </label>
-                <input
-                  type="number"
-                  step={inst.spec.tickSize}
-                  value={limitPrice}
-                  onChange={(e) => {
-                    setLimitPrice(e.target.value);
-                    setPreflight(null);
-                  }}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] outline-none"
-                />
-              </div>
-            ) : (
-              <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                  Quote Provenance & Volume
-                </label>
-                <div className="px-3 py-2 text-xs font-mono rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
-                  {quote?.source} · Spread {quote?.spread ?? '—'} · Vol{' '}
-                  {quote?.lastTradedVolume != null
-                    ? `${quote.lastTradedVolume} (${quote.volumeSemantics})`
-                    : quote?.volumeSemantics ?? 'UNAVAILABLE'}
-                  {quote?.bidQty != null || quote?.askQty != null
-                    ? ` · B/A Qty ${quote?.bidQty ?? '—'}/${quote?.askQty ?? '—'}`
-                    : ''}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {sizingMode === 'UNITS' ? (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">
+                      Quantity (Units)
+                    </label>
+                    <div className="flex items-center gap-1 text-[10px] font-mono">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSize(String(inst.spec.minDealSize));
+                          setPreflight(null);
+                        }}
+                        className="px-1.5 py-0.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--accent-teal)]"
+                      >
+                        Min
+                      </button>
+                      {preview && preview.stopDist > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const rUnits = preview.unitsFromRiskCash(account.equity * 0.005);
+                            setSize(String(Math.max(inst.spec.minDealSize, rUnits)));
+                            setPreflight(null);
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--accent-teal)]"
+                        >
+                          0.5% Risk
+                        </button>
+                      )}
+                      {preview && preview.stopDist > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const rUnits = preview.unitsFromRiskCash(account.equity * 0.01);
+                            setSize(String(Math.max(inst.spec.minDealSize, rUnits)));
+                            setPreflight(null);
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--accent-teal)]"
+                        >
+                          1% Risk
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    step={inst.spec.sizeIncrement}
+                    min={inst.spec.minDealSize}
+                    value={size}
+                    onChange={(e) => {
+                      setSize(e.target.value);
+                      setPreflight(null);
+                    }}
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] outline-none focus:border-[var(--accent-gold)]"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">
+                      Target {sizingMode === 'MARGIN' ? 'Margin' : sizingMode === 'RISK' ? 'Stop-Loss Risk' : 'Notional'} ({account.currency})
+                    </label>
+                    <span className="text-[11px] font-mono text-[var(--accent-teal)]">
+                      → {size} units
+                    </span>
+                  </div>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={sizingAmount}
+                    onChange={(e) => applySizingModeAmount(sizingMode, e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] outline-none focus:border-[var(--accent-gold)]"
+                  />
+                </div>
+              )}
+
+              {orderType !== 'MARKET' ? (
+                <div>
+                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                    Trigger Level ({orderType})
+                  </label>
+                  <input
+                    type="number"
+                    step={inst.spec.tickSize}
+                    value={limitPrice}
+                    onChange={(e) => {
+                      setLimitPrice(e.target.value);
+                      setPreflight(null);
+                    }}
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] outline-none"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                    Quote Provenance &amp; Volume
+                  </label>
+                  <div className="px-3 py-2 text-xs font-mono rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+                    {quote?.source ?? '—'} · Spread {quote?.spread ?? '—'} · Quote {inst.quoteCurrency}
+                    {quote?.lastTradedVolume != null ? ` · Vol ${quote.lastTradedVolume}` : ''}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {preview && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px] font-mono tabular-nums">
+                <div className="px-2.5 py-1.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  <div className="text-[10px] text-[var(--text-muted)]">Leverage</div>
+                  <div className="font-semibold text-[var(--accent-teal)]">
+                    {preview.leverage.effectiveLeverage}:1{' '}
+                    <span className="text-[var(--text-muted)] font-normal">
+                      (Max {preview.leverage.brokerLeverageMax}:1)
+                    </span>
+                  </div>
+                </div>
+                <div className="px-2.5 py-1.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  <div className="text-[10px] text-[var(--text-muted)]">Est. Margin</div>
+                  <div className="font-semibold">
+                    ${preview.requiredMargin.toFixed(2)}{' '}
+                    <span className="text-[var(--text-muted)] font-normal">
+                      ({(preview.leverage.effectiveMarginFactor * 100).toFixed(2)}%)
+                    </span>
+                  </div>
+                </div>
+                <div className="px-2.5 py-1.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  <div className="text-[10px] text-[var(--text-muted)]">Notional ({account.currency})</div>
+                  <div className="font-semibold">${preview.notional.toFixed(2)}</div>
+                </div>
+                <div className="px-2.5 py-1.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  <div className="text-[10px] text-[var(--text-muted)]">
+                    {preview.fxRate !== 1 ? `SL Risk · FX ${preview.fxRate.toFixed(4)}` : 'Est. SL Risk'}
+                  </div>
+                  <div className="font-semibold">
+                    ${preview.worstCaseRiskCash.toFixed(2)} ({preview.worstCaseRiskPct.toFixed(2)}%)
+                  </div>
                 </div>
               </div>
             )}
@@ -421,11 +635,13 @@ export function OrderEntryView() {
                 <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
                   <div className="text-[11px] text-[var(--text-muted)]">Effective / Broker Max Lev</div>
                   <div className="font-semibold mt-0.5 text-[var(--accent-teal)]">
-                    {preflight.effectiveLeverage ?? '—'}x / {preflight.brokerLeverageMax ?? inst.spec.leverageMax}x
+                    {preflight.effectiveLeverage ?? '—'}:1 / {preflight.brokerLeverageMax ?? inst.spec.leverageMax}:1
                   </div>
                 </div>
                 <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
-                  <div className="text-[11px] text-[var(--text-muted)]">Estimated Notional</div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    Estimated Notional{preflight.quoteToAccountRate && preflight.quoteToAccountRate !== 1 ? ` (FX ${preflight.quoteToAccountRate.toFixed(4)})` : ''}
+                  </div>
                   <div className="font-semibold mt-0.5">${preflight.estimatedNotional.toFixed(2)}</div>
                 </div>
                 <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
@@ -703,6 +919,8 @@ export function PositionsView() {
                   <th className="py-2.5 px-3 font-medium">Instrument</th>
                   <th className="py-2.5 px-3 font-medium">Side</th>
                   <th className="py-2.5 px-3 font-medium text-right">Size</th>
+                  <th className="py-2.5 px-3 font-medium text-right">Leverage</th>
+                  <th className="py-2.5 px-3 font-medium text-right">Margin</th>
                   <th className="py-2.5 px-3 font-medium text-right">Entry</th>
                   <th className="py-2.5 px-3 font-medium text-right">Mark</th>
                   <th className="py-2.5 px-3 font-medium text-right">Stop / Target</th>
@@ -713,6 +931,8 @@ export function PositionsView() {
               <tbody>
                 {open.map((p) => {
                   const isEdit = editingId === p.positionId;
+                  const posInst = snapshot.instruments.find((i) => i.brokerEpic === p.brokerEpic);
+                  const posLev = p.leverageUsed ?? posInst?.spec.leverageMax ?? 200;
                   return (
                     <tr key={p.positionId} className="border-b border-[var(--border-subtle)]/50">
                       <td className="py-2.5 px-3 font-mono text-[11px]">{p.dealId}</td>
@@ -725,6 +945,12 @@ export function PositionsView() {
                         {p.direction}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums">{p.size}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--accent-teal)]">
+                        {posLev}:1
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        ${p.marginUsed.toFixed(2)}
+                      </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums">{p.entryPrice}</td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                         {p.direction === 'BUY' ? p.currentBid : p.currentAsk}

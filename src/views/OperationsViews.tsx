@@ -337,7 +337,8 @@ export function EnvironmentSelectorView() {
           </h2>
           <p className="text-xs text-[var(--text-secondary)]">
             Pinned to https://api-capital.backend-capital.com/api/v1. Vault session:{' '}
-            <strong className="font-mono">{liveVault.sessionActive ? 'ACTIVE' : 'NOT AUTHENTICATED'}</strong>.
+            <strong className="font-mono">{liveVault.sessionActive ? 'ACTIVE' : 'NOT AUTHENTICATED'}</strong> · Risk policy automated & manual trading:{' '}
+            <strong className="font-mono">{snapshot.riskPolicy.LIVE.allowAutomatedTrading ? 'ENABLED' : 'DISABLED'}</strong>. Arming authorizes both manual tickets and policy-gated automated strategies/ATIE on LIVE.
           </p>
 
           {!liveAcc?.liveArmed ? (
