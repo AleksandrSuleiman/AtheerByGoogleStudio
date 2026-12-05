@@ -1,5 +1,6 @@
 import type {
   AssetClass,
+  AtieAnalysisSnapshot,
   BacktestResult,
   BrokerEnvironment,
   Candle,
@@ -8,9 +9,11 @@ import type {
   Instrument,
   MarketQuote,
   OrderCommand,
+  OrderDirection,
   Position,
   RiskPreflightRequest,
   RiskPreflightResult,
+  StrategyDefinition,
   WorkspaceLayout,
   WorkstationSnapshot,
 } from '../types/trading.ts';
@@ -212,11 +215,50 @@ export const api = {
   updateStrategyParams: (
     strategyId: string,
     parameters: Record<string, number | string | boolean>,
-    assignedEpics?: string[]
+    assignedEpics?: string[],
+    resolution?: CandleResolution
   ) =>
-    apiFetch(`/api/v1/strategies/${encodeURIComponent(strategyId)}/parameters`, {
-      method: 'PUT',
-      body: JSON.stringify({ parameters, assignedEpics }),
+    apiFetch<{ strategy: StrategyDefinition }>(
+      `/api/v1/strategies/${encodeURIComponent(strategyId)}/parameters`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ parameters, assignedEpics, resolution }),
+      }
+    ),
+
+  resetStrategyParams: (strategyId: string) =>
+    apiFetch<{ strategy: StrategyDefinition }>(
+      `/api/v1/strategies/${encodeURIComponent(strategyId)}/reset`,
+      { method: 'POST' }
+    ),
+
+  analyzeAtie: (epic: string, resolution: CandleResolution) =>
+    apiFetch<AtieAnalysisSnapshot>('/api/v1/ai/analyze', {
+      method: 'POST',
+      body: JSON.stringify({ epic, resolution }),
+    }),
+
+  proposeAtieOrder: (payload: {
+    epic: string;
+    direction: OrderDirection;
+    size: number;
+    stopLoss?: number;
+    takeProfit?: number;
+  }) =>
+    apiFetch<{ preflight: RiskPreflightResult }>('/api/v1/ai/propose-order', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  generateGeminiBrief: (epic: string, resolution: CandleResolution) =>
+    apiFetch<{ brief: string; analysisId: string }>('/api/v1/ai/gemini-brief', {
+      method: 'POST',
+      body: JSON.stringify({ epic, resolution }),
+    }),
+
+  syncBrokerLeverage: () =>
+    apiFetch<{ synced: number; totalEpics: number }>('/api/v1/leverage/sync-broker', {
+      method: 'POST',
     }),
 
   runBacktest: (payload: {

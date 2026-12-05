@@ -18,7 +18,7 @@
       "peakEquity": 1102.01,
       "connected": true,
       "liveArmed": false,
-      "lastReconciledAt": "2026-12-05T19:06:15.106Z",
+      "lastReconciledAt": "2026-12-05T19:50:12.107Z",
       "apiHost": "https://demo-api-capital.backend-capital.com/api/v1",
       "subAccounts": [
         {
@@ -59,7 +59,7 @@
       "label": "Capital.com · Demo",
       "identifierMasked": "hf***com",
       "apiHost": "https://demo-api-capital.backend-capital.com/api/v1",
-      "lastTestedAt": "2026-12-05T19:04:50.125Z",
+      "lastTestedAt": "2026-12-05T19:50:11.110Z",
       "sessionActive": true,
       "capabilities": {
         "readAccount": "ENABLED",
@@ -96,14 +96,14 @@
       "displayName": "Direxion Daily Gold Miners Index Bear 2X Shares",
       "normalizedSymbol": "DUST",
       "assetClass": "EQUITY",
-      "underlyingKind": "Equity Share",
+      "underlyingKind": "Share CFD",
       "contractType": "CFD",
       "marketRegion": "Capital.com",
       "baseCurrency": "DUS",
       "quoteCurrency": "USD",
       "marketStatus": "CLOSED",
       "accountEligibility": "RESTRICTED",
-      "eligibilityReason": "Broker market status: CLOSED",
+      "eligibilityReason": "Verified dealing rules on Capital.com DEMO",
       "inWatchlist": true,
       "spec": {
         "specVersion": "cap-demo-DUST",
@@ -128,8 +128,10 @@
         "overnightFeeLongPct": -0.0223458,
         "overnightFeeShortPct": 0.0001236,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:48:31.720Z"
-      }
+        "verifiedAt": "2026-12-05T19:50:11.993Z"
+      },
+      "brokerCategory": "Shares",
+      "instrumentTypeRaw": "SHARES"
     },
     {
       "instrumentId": "cap-siri",
@@ -138,40 +140,42 @@
       "displayName": "New Sirius XM",
       "normalizedSymbol": "SIRI",
       "assetClass": "EQUITY",
-      "underlyingKind": "Equity Share",
+      "underlyingKind": "Share CFD",
       "contractType": "CFD",
       "marketRegion": "Capital.com",
       "baseCurrency": "SIR",
       "quoteCurrency": "USD",
-      "marketStatus": "TRADEABLE",
-      "accountEligibility": "ELIGIBLE",
-      "eligibilityReason": "Live-verified on Capital.com DEMO",
+      "marketStatus": "CLOSED",
+      "accountEligibility": "RESTRICTED",
+      "eligibilityReason": "Verified dealing rules on Capital.com DEMO",
       "inWatchlist": true,
       "spec": {
         "specVersion": "cap-demo-SIRI",
         "tickSize": 0.01,
         "lotSize": 1,
         "contractSize": 1,
-        "minDealSize": 0.01,
-        "maxDealSize": 1000,
-        "sizeIncrement": 0.01,
-        "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "minDealSize": 1,
+        "maxDealSize": 176850,
+        "sizeIncrement": 1,
+        "minStopDistancePct": 0.01,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
         "supportsStopLoss": true,
         "supportsTakeProfit": true,
         "supportsPartialClose": true,
-        "supportsGuaranteedStop": false,
-        "sessionHours": "Broker Verified Schedule",
+        "supportsGuaranteedStop": true,
+        "sessionHours": "Broker Opening Hours Verified",
         "timezone": "UTC",
-        "overnightFeeLongPct": 0,
-        "overnightFeeShortPct": 0,
+        "overnightFeeLongPct": -0.0223458,
+        "overnightFeeShortPct": 0.0001236,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T21:23:41.038Z"
-      }
+        "verifiedAt": "2026-12-05T19:50:11.995Z"
+      },
+      "brokerCategory": "Shares",
+      "instrumentTypeRaw": "SHARES"
     },
     {
       "instrumentId": "cap-cash",
@@ -221,41 +225,43 @@
       "brokerEpic": "SARK",
       "displayName": "Tradr 1X Short Innovation Daily ETF",
       "normalizedSymbol": "SARK",
-      "assetClass": "EQUITY",
-      "underlyingKind": "Equity Share",
+      "assetClass": "ETF",
+      "underlyingKind": "ETF CFD",
       "contractType": "CFD",
       "marketRegion": "Capital.com",
       "baseCurrency": "SAR",
       "quoteCurrency": "USD",
       "marketStatus": "CLOSED",
       "accountEligibility": "RESTRICTED",
-      "eligibilityReason": "Broker market status: CLOSED",
+      "eligibilityReason": "Verified dealing rules on Capital.com DEMO",
       "inWatchlist": true,
       "spec": {
         "specVersion": "cap-demo-SARK",
         "tickSize": 0.01,
         "lotSize": 1,
         "contractSize": 1,
-        "minDealSize": 0.01,
-        "maxDealSize": 1000,
-        "sizeIncrement": 0.01,
-        "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "minDealSize": 1,
+        "maxDealSize": 1460,
+        "sizeIncrement": 1,
+        "minStopDistancePct": 0.1,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
         "supportsStopLoss": true,
         "supportsTakeProfit": true,
         "supportsPartialClose": true,
-        "supportsGuaranteedStop": false,
-        "sessionHours": "Broker Verified Schedule",
+        "supportsGuaranteedStop": true,
+        "sessionHours": "Broker Opening Hours Verified",
         "timezone": "UTC",
-        "overnightFeeLongPct": 0,
-        "overnightFeeShortPct": 0,
+        "overnightFeeLongPct": -0.0223458,
+        "overnightFeeShortPct": 0.0001236,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T21:23:41.038Z"
-      }
+        "verifiedAt": "2026-12-05T19:50:12.045Z"
+      },
+      "brokerCategory": "ETFs",
+      "instrumentTypeRaw": "SHARES"
     },
     {
       "instrumentId": "cap-gsg",
@@ -306,40 +312,42 @@
       "displayName": "American Superconductor",
       "normalizedSymbol": "AMSC",
       "assetClass": "EQUITY",
-      "underlyingKind": "Equity Share",
+      "underlyingKind": "Share CFD",
       "contractType": "CFD",
       "marketRegion": "Capital.com",
       "baseCurrency": "AMS",
       "quoteCurrency": "USD",
       "marketStatus": "CLOSED",
       "accountEligibility": "RESTRICTED",
-      "eligibilityReason": "Broker market status: CLOSED",
+      "eligibilityReason": "Verified dealing rules on Capital.com DEMO",
       "inWatchlist": true,
       "spec": {
         "specVersion": "cap-demo-AMSC",
         "tickSize": 0.01,
         "lotSize": 1,
         "contractSize": 1,
-        "minDealSize": 0.01,
-        "maxDealSize": 1000,
-        "sizeIncrement": 0.01,
-        "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "minDealSize": 1,
+        "maxDealSize": 18000,
+        "sizeIncrement": 1,
+        "minStopDistancePct": 0.01,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
         "supportsStopLoss": true,
         "supportsTakeProfit": true,
         "supportsPartialClose": true,
-        "supportsGuaranteedStop": false,
-        "sessionHours": "Broker Verified Schedule",
+        "supportsGuaranteedStop": true,
+        "sessionHours": "Broker Opening Hours Verified",
         "timezone": "UTC",
-        "overnightFeeLongPct": 0,
-        "overnightFeeShortPct": 0,
+        "overnightFeeLongPct": -0.0223458,
+        "overnightFeeShortPct": 0.0001236,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T21:23:41.038Z"
-      }
+        "verifiedAt": "2026-12-05T19:50:12.043Z"
+      },
+      "brokerCategory": "Shares",
+      "instrumentTypeRaw": "SHARES"
     },
     {
       "instrumentId": "cap-ssrm",
@@ -1346,7 +1354,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       },
       "brokerCategory": "Commodities",
       "instrumentTypeRaw": "COMMODITIES"
@@ -2470,8 +2478,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 30,
+        "marginFactorPct": 3.3333,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -2484,7 +2492,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       },
       "brokerCategory": "Currencies",
       "instrumentTypeRaw": "CURRENCIES"
@@ -2631,7 +2639,7 @@
       "quoteCurrency": "USD",
       "marketStatus": "CLOSED",
       "accountEligibility": "RESTRICTED",
-      "eligibilityReason": "Broker market status: CLOSED",
+      "eligibilityReason": "Verified dealing rules on Capital.com DEMO",
       "inWatchlist": false,
       "spec": {
         "specVersion": "cap-demo-OIL_CRUDE",
@@ -2656,7 +2664,7 @@
         "overnightFeeLongPct": -0.01096,
         "overnightFeeShortPct": -0.01096,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.771Z"
+        "verifiedAt": "2026-12-05T19:50:11.995Z"
       }
     },
     {
@@ -2675,32 +2683,32 @@
       "quoteCurrency": "USD",
       "marketStatus": "CLOSED",
       "accountEligibility": "RESTRICTED",
-      "eligibilityReason": "Broker market status: CLOSED",
+      "eligibilityReason": "Verified dealing rules on Capital.com DEMO",
       "inWatchlist": false,
       "spec": {
         "specVersion": "cap-demo-EURUSD",
-        "tickSize": 0.0001,
+        "tickSize": 0.00001,
         "lotSize": 1,
         "contractSize": 1,
-        "minDealSize": 0.01,
-        "maxDealSize": 1000,
-        "sizeIncrement": 0.01,
-        "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "minDealSize": 100,
+        "maxDealSize": 45000000,
+        "sizeIncrement": 100,
+        "minStopDistancePct": 0.01,
+        "leverageMax": 30,
+        "marginFactorPct": 3.3333,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
         "supportsStopLoss": true,
         "supportsTakeProfit": true,
         "supportsPartialClose": true,
-        "supportsGuaranteedStop": false,
-        "sessionHours": "Broker Verified Schedule",
+        "supportsGuaranteedStop": true,
+        "sessionHours": "Broker Opening Hours Verified",
         "timezone": "UTC",
-        "overnightFeeLongPct": 0,
-        "overnightFeeShortPct": 0,
+        "overnightFeeLongPct": -0.00411,
+        "overnightFeeShortPct": -0.00411,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.925Z"
       }
     },
     {
@@ -2744,7 +2752,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.771Z"
       }
     },
     {
@@ -2774,8 +2782,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -2788,7 +2796,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -2818,8 +2826,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -2832,7 +2840,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -2862,8 +2870,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -2876,7 +2884,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.771Z"
       }
     },
     {
@@ -2906,8 +2914,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -2920,7 +2928,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.771Z"
       }
     },
     {
@@ -2950,8 +2958,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -2964,7 +2972,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:01:16.425Z"
+        "verifiedAt": "2026-12-05T19:48:28.826Z"
       }
     },
     {
@@ -2983,7 +2991,7 @@
       "quoteCurrency": "USD",
       "marketStatus": "CLOSED",
       "accountEligibility": "RESTRICTED",
-      "eligibilityReason": "Broker market status: CLOSED",
+      "eligibilityReason": "Verified dealing rules on Capital.com DEMO",
       "inWatchlist": false,
       "spec": {
         "specVersion": "cap-demo-GOLD",
@@ -3005,10 +3013,10 @@
         "supportsGuaranteedStop": true,
         "sessionHours": "Broker Opening Hours Verified",
         "timezone": "UTC",
-        "overnightFeeLongPct": -0.0154436,
-        "overnightFeeShortPct": 0.0072236,
+        "overnightFeeLongPct": -0.00411,
+        "overnightFeeShortPct": -0.00411,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.924Z"
       }
     },
     {
@@ -3038,8 +3046,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 30,
+        "marginFactorPct": 3.3333,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3052,7 +3060,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -3096,7 +3104,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -3115,7 +3123,7 @@
       "quoteCurrency": "USD",
       "marketStatus": "TRADEABLE",
       "accountEligibility": "ELIGIBLE",
-      "eligibilityReason": "Live-verified on Capital.com DEMO",
+      "eligibilityReason": "Verified dealing rules on Capital.com DEMO",
       "inWatchlist": false,
       "spec": {
         "specVersion": "cap-demo-BTCUSD",
@@ -3140,7 +3148,7 @@
         "overnightFeeLongPct": -0.0616438,
         "overnightFeeShortPct": 0.0136986,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.926Z"
       }
     },
     {
@@ -3170,8 +3178,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3184,7 +3192,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.771Z"
       }
     },
     {
@@ -3214,8 +3222,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3228,7 +3236,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -3258,8 +3266,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3272,7 +3280,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -3302,8 +3310,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3316,7 +3324,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:01:16.424Z"
+        "verifiedAt": "2026-12-05T19:50:11.771Z"
       }
     },
     {
@@ -3346,8 +3354,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 10,
+        "marginFactorPct": 10,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3360,7 +3368,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -3434,8 +3442,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3448,7 +3456,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -3478,8 +3486,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3492,7 +3500,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -3522,8 +3530,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3536,7 +3544,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -3566,8 +3574,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3580,7 +3588,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:01:16.424Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -3610,8 +3618,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 10,
+        "marginFactorPct": 10,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3624,7 +3632,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -3654,8 +3662,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 30,
+        "marginFactorPct": 3.3333,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3668,7 +3676,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -3712,7 +3720,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -3742,8 +3750,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3756,7 +3764,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -3830,8 +3838,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3844,7 +3852,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -3874,8 +3882,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3888,7 +3896,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:01:16.425Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -3918,8 +3926,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 10,
+        "marginFactorPct": 10,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3932,7 +3940,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -3962,8 +3970,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 30,
+        "marginFactorPct": 3.3333,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -3976,7 +3984,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -3995,7 +4003,7 @@
       "quoteCurrency": "USD",
       "marketStatus": "CLOSED",
       "accountEligibility": "RESTRICTED",
-      "eligibilityReason": "Broker market status: CLOSED",
+      "eligibilityReason": "Verified dealing rules on Capital.com DEMO",
       "inWatchlist": false,
       "spec": {
         "specVersion": "cap-demo-US500",
@@ -4003,9 +4011,9 @@
         "lotSize": 1,
         "contractSize": 1,
         "minDealSize": 0.01,
-        "maxDealSize": 1000,
+        "maxDealSize": 2250,
         "sizeIncrement": 0.01,
-        "minStopDistancePct": 0.05,
+        "minStopDistancePct": 0.01,
         "leverageMax": 20,
         "marginFactorPct": 5,
         "supportsMarket": true,
@@ -4014,13 +4022,13 @@
         "supportsStopLoss": true,
         "supportsTakeProfit": true,
         "supportsPartialClose": true,
-        "supportsGuaranteedStop": false,
-        "sessionHours": "Broker Verified Schedule",
+        "supportsGuaranteedStop": true,
+        "sessionHours": "Broker Opening Hours Verified",
         "timezone": "UTC",
-        "overnightFeeLongPct": 0,
-        "overnightFeeShortPct": 0,
+        "overnightFeeLongPct": -0.0223458,
+        "overnightFeeShortPct": 0.0001236,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.923Z"
       }
     },
     {
@@ -4050,8 +4058,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -4064,7 +4072,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -4094,8 +4102,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -4108,7 +4116,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:48:14.893Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -4138,8 +4146,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -4152,7 +4160,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -4196,7 +4204,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -4226,8 +4234,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 30,
+        "marginFactorPct": 3.3333,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -4240,7 +4248,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -4284,7 +4292,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -4314,8 +4322,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -4328,7 +4336,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -4358,8 +4366,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -4372,7 +4380,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:48:14.893Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -4460,7 +4468,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -4490,8 +4498,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 30,
+        "marginFactorPct": 3.3333,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -4504,7 +4512,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -4578,8 +4586,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -4592,7 +4600,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -4666,8 +4674,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -4680,7 +4688,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -4710,8 +4718,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 10,
+        "marginFactorPct": 10,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -4724,7 +4732,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -4754,8 +4762,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 30,
+        "marginFactorPct": 3.3333,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -4768,7 +4776,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -4842,8 +4850,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -4856,7 +4864,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -4930,8 +4938,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -4944,7 +4952,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -4988,7 +4996,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -5106,8 +5114,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -5120,7 +5128,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -5194,8 +5202,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -5208,7 +5216,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -5252,7 +5260,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -5370,8 +5378,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -5384,7 +5392,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -5414,8 +5422,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -5428,7 +5436,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -5458,8 +5466,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 10,
+        "marginFactorPct": 10,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -5472,7 +5480,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -5546,8 +5554,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -5560,7 +5568,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -5590,8 +5598,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 10,
+        "marginFactorPct": 10,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -5604,7 +5612,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -5678,8 +5686,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -5692,7 +5700,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -5736,7 +5744,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -5766,8 +5774,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -5780,7 +5788,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -5824,7 +5832,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -5854,8 +5862,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -5868,7 +5876,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -5912,7 +5920,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -5942,8 +5950,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -5956,7 +5964,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -6000,7 +6008,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -6030,8 +6038,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -6044,7 +6052,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -6088,7 +6096,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -6118,8 +6126,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -6132,7 +6140,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -6176,7 +6184,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -6206,8 +6214,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -6220,7 +6228,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -6264,7 +6272,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -6308,7 +6316,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:38:10.412Z"
       }
     },
     {
@@ -6352,7 +6360,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -6382,8 +6390,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -6396,7 +6404,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -6440,7 +6448,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -6470,8 +6478,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -6484,7 +6492,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -6528,7 +6536,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -6558,8 +6566,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -6572,7 +6580,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -6602,8 +6610,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -6616,7 +6624,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -6660,7 +6668,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -6704,7 +6712,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:38:10.412Z"
       }
     },
     {
@@ -6748,7 +6756,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -6792,7 +6800,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:38:10.412Z"
       }
     },
     {
@@ -6836,7 +6844,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -6880,7 +6888,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:38:10.412Z"
       }
     },
     {
@@ -6910,8 +6918,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 10,
+        "marginFactorPct": 10,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -6924,7 +6932,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -6968,7 +6976,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:38:10.412Z"
       }
     },
     {
@@ -7012,7 +7020,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -7056,7 +7064,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:38:10.412Z"
       }
     },
     {
@@ -7100,7 +7108,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -7144,7 +7152,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:38:10.412Z"
       }
     },
     {
@@ -7188,7 +7196,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -7232,7 +7240,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:38:10.412Z"
       }
     },
     {
@@ -7276,7 +7284,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -7320,7 +7328,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:38:10.412Z"
       }
     },
     {
@@ -7364,7 +7372,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -7408,7 +7416,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:38:10.412Z"
       }
     },
     {
@@ -7452,7 +7460,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -7496,7 +7504,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:38:10.412Z"
       }
     },
     {
@@ -7526,8 +7534,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -7540,7 +7548,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -7570,8 +7578,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -7584,7 +7592,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -7614,8 +7622,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -7628,7 +7636,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -7922,8 +7930,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -7936,7 +7944,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -10826,8 +10834,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -10840,7 +10848,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -10870,8 +10878,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -10884,7 +10892,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -10914,8 +10922,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 30,
+        "marginFactorPct": 3.3333,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -10928,7 +10936,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.771Z"
+        "verifiedAt": "2026-12-05T19:50:11.771Z"
       }
     },
     {
@@ -10958,8 +10966,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -10972,7 +10980,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -11002,8 +11010,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -11016,7 +11024,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -11046,8 +11054,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -11060,7 +11068,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -11090,8 +11098,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -11104,7 +11112,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -11148,7 +11156,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:46:33.637Z"
+        "verifiedAt": "2026-12-05T19:38:10.412Z"
       }
     },
     {
@@ -11192,7 +11200,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:46:33.637Z"
+        "verifiedAt": "2026-12-05T19:38:10.412Z"
       }
     },
     {
@@ -11236,7 +11244,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:46:33.637Z"
+        "verifiedAt": "2026-12-05T19:38:10.412Z"
       }
     },
     {
@@ -11266,8 +11274,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -11280,7 +11288,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.772Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -11324,7 +11332,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:46:33.637Z"
+        "verifiedAt": "2026-12-05T19:38:10.413Z"
       }
     },
     {
@@ -11354,8 +11362,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -11368,7 +11376,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -11412,7 +11420,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:46:33.637Z"
+        "verifiedAt": "2026-12-05T19:38:10.413Z"
       }
     },
     {
@@ -11442,8 +11450,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -11456,7 +11464,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -11500,7 +11508,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:46:33.637Z"
+        "verifiedAt": "2026-12-05T19:38:10.413Z"
       }
     },
     {
@@ -11530,8 +11538,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -11544,7 +11552,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -11588,7 +11596,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:46:33.637Z"
+        "verifiedAt": "2026-12-05T19:38:10.413Z"
       }
     },
     {
@@ -11618,8 +11626,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -11632,7 +11640,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -11676,7 +11684,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:46:33.637Z"
+        "verifiedAt": "2026-12-05T19:38:10.413Z"
       }
     },
     {
@@ -11706,8 +11714,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -11720,7 +11728,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -11794,8 +11802,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -11808,7 +11816,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -11882,8 +11890,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -11896,7 +11904,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -11970,8 +11978,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -11984,7 +11992,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -12058,8 +12066,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12072,7 +12080,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -12146,8 +12154,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12160,7 +12168,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -12190,8 +12198,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12204,7 +12212,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -12234,8 +12242,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12248,7 +12256,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -12278,8 +12286,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12292,7 +12300,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -12366,8 +12374,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12380,7 +12388,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -12410,8 +12418,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12424,7 +12432,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -12454,8 +12462,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12468,7 +12476,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:48:14.892Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -12498,8 +12506,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12512,7 +12520,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -12542,8 +12550,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12556,7 +12564,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:48:14.892Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -12586,8 +12594,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12600,7 +12608,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -12630,8 +12638,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12644,7 +12652,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:48:14.892Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -12674,8 +12682,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12688,7 +12696,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -12718,8 +12726,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12732,7 +12740,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:48:14.892Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -12762,8 +12770,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12776,7 +12784,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -12850,8 +12858,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12864,7 +12872,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -12894,8 +12902,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12908,7 +12916,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -12938,8 +12946,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12952,7 +12960,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.772Z"
       }
     },
     {
@@ -12982,8 +12990,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -12996,7 +13004,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -13026,8 +13034,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -13040,7 +13048,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -13070,8 +13078,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -13084,7 +13092,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -13114,8 +13122,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -13128,7 +13136,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:48:14.893Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -13158,8 +13166,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -13172,7 +13180,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:48:14.893Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -13202,8 +13210,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -13216,7 +13224,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:48:14.893Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -13246,8 +13254,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -13260,7 +13268,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:48:14.893Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -13290,8 +13298,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -13304,7 +13312,7 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-04T22:48:14.893Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
       }
     },
     {
@@ -14302,8 +14310,8 @@
         "maxDealSize": 1000,
         "sizeIncrement": 0.01,
         "minStopDistancePct": 0.05,
-        "leverageMax": 20,
-        "marginFactorPct": 5,
+        "leverageMax": 2,
+        "marginFactorPct": 50,
         "supportsMarket": true,
         "supportsLimit": true,
         "supportsStop": true,
@@ -14316,7 +14324,51 @@
         "overnightFeeLongPct": 0,
         "overnightFeeShortPct": 0,
         "commissionPerLot": 0,
-        "verifiedAt": "2026-12-05T19:04:50.773Z"
+        "verifiedAt": "2026-12-05T19:50:11.773Z"
+      }
+    },
+    {
+      "instrumentId": "cap-aapl",
+      "provider": "CAPITAL_COM",
+      "brokerEpic": "AAPL",
+      "displayName": "Apple Inc",
+      "normalizedSymbol": "AAPL",
+      "assetClass": "EQUITY",
+      "underlyingKind": "Share CFD",
+      "contractType": "CFD",
+      "brokerCategory": "Shares",
+      "instrumentTypeRaw": "SHARES",
+      "marketRegion": "Capital.com",
+      "baseCurrency": "AAP",
+      "quoteCurrency": "USD",
+      "marketStatus": "CLOSED",
+      "accountEligibility": "RESTRICTED",
+      "eligibilityReason": "Verified dealing rules on Capital.com DEMO",
+      "inWatchlist": false,
+      "spec": {
+        "specVersion": "cap-demo-AAPL",
+        "tickSize": 0.01,
+        "lotSize": 1,
+        "contractSize": 1,
+        "minDealSize": 0.1,
+        "maxDealSize": 5150,
+        "sizeIncrement": 0.01,
+        "minStopDistancePct": 0.01,
+        "leverageMax": 5,
+        "marginFactorPct": 20,
+        "supportsMarket": true,
+        "supportsLimit": true,
+        "supportsStop": true,
+        "supportsStopLoss": true,
+        "supportsTakeProfit": true,
+        "supportsPartialClose": true,
+        "supportsGuaranteedStop": true,
+        "sessionHours": "Broker Opening Hours Verified",
+        "timezone": "UTC",
+        "overnightFeeLongPct": -0.0223458,
+        "overnightFeeShortPct": 0.0001236,
+        "commissionPerLot": 0,
+        "verifiedAt": "2026-12-05T19:50:11.994Z"
       }
     }
   ],
@@ -14346,7 +14398,10 @@
         ],
         "supportedAssetClasses": [
           "COMMODITY",
-          "INDEX"
+          "INDEX",
+          "CURRENCY",
+          "CRYPTO",
+          "EQUITY"
         ],
         "supportedContractTypes": [
           "CFD"
@@ -14371,7 +14426,65 @@
       },
       "lastSignalAt": "2026-12-04T20:15:16.655Z",
       "totalSignalsToday": 2,
-      "autoExecute": false
+      "autoExecute": false,
+      "defaultParameters": {
+        "lookback": 20,
+        "atrPeriod": 14,
+        "emaFast": 20,
+        "emaSlow": 50,
+        "stopAtrMultiplier": 1.8,
+        "takeProfitRMultiple": 2.1
+      },
+      "parameterBounds": {
+        "lookback": {
+          "min": 5,
+          "max": 100,
+          "step": 1,
+          "label": "Channel Lookback",
+          "description": "Completed-bar Donchian breakout window"
+        },
+        "atrPeriod": {
+          "min": 5,
+          "max": 50,
+          "step": 1,
+          "label": "ATR Period",
+          "description": "Volatility normalization period"
+        },
+        "emaFast": {
+          "min": 5,
+          "max": 60,
+          "step": 1,
+          "label": "EMA Fast",
+          "description": "Fast trend alignment EMA"
+        },
+        "emaSlow": {
+          "min": 15,
+          "max": 200,
+          "step": 1,
+          "label": "EMA Slow",
+          "description": "Slow baseline trend EMA"
+        },
+        "stopAtrMultiplier": {
+          "min": 0.5,
+          "max": 5,
+          "step": 0.1,
+          "label": "Stop ATR Mult",
+          "description": "Initial stop distance in ATR multiples"
+        },
+        "takeProfitRMultiple": {
+          "min": 1,
+          "max": 6,
+          "step": 0.1,
+          "label": "Take Profit R",
+          "description": "Reward-to-risk target multiple"
+        }
+      },
+      "supportedRegimes": [
+        "TRENDING_UP",
+        "TRENDING_DOWN",
+        "BREAKOUT"
+      ],
+      "certification": null
     },
     {
       "strategyId": "ATP-STRAT-GOLD-MR",
@@ -14395,7 +14508,9 @@
         ],
         "supportedAssetClasses": [
           "COMMODITY",
-          "CURRENCY"
+          "CURRENCY",
+          "INDEX",
+          "EQUITY"
         ],
         "supportedContractTypes": [
           "CFD",
@@ -14421,7 +14536,72 @@
       },
       "lastSignalAt": null,
       "totalSignalsToday": 0,
-      "autoExecute": false
+      "autoExecute": false,
+      "defaultParameters": {
+        "lookback": 24,
+        "atrPeriod": 14,
+        "emaFast": 12,
+        "emaSlow": 36,
+        "zScoreThreshold": 1.8,
+        "stopAtrMultiplier": 1.6,
+        "takeProfitRMultiple": 1.8
+      },
+      "parameterBounds": {
+        "lookback": {
+          "min": 10,
+          "max": 80,
+          "step": 1,
+          "label": "Mean Window",
+          "description": "Rolling mean & standard deviation period"
+        },
+        "atrPeriod": {
+          "min": 5,
+          "max": 50,
+          "step": 1,
+          "label": "ATR Period",
+          "description": "Stop volatility window"
+        },
+        "emaFast": {
+          "min": 5,
+          "max": 40,
+          "step": 1,
+          "label": "EMA Fast",
+          "description": "Short-term slope filter"
+        },
+        "emaSlow": {
+          "min": 15,
+          "max": 120,
+          "step": 1,
+          "label": "EMA Slow",
+          "description": "Macro equilibrium filter"
+        },
+        "zScoreThreshold": {
+          "min": 1,
+          "max": 3.5,
+          "step": 0.1,
+          "label": "Z-Score Trigger",
+          "description": "Minimum standard deviation stretch"
+        },
+        "stopAtrMultiplier": {
+          "min": 0.5,
+          "max": 4,
+          "step": 0.1,
+          "label": "Stop ATR Mult",
+          "description": "Hard stop distance in ATR multiples"
+        },
+        "takeProfitRMultiple": {
+          "min": 1,
+          "max": 4,
+          "step": 0.1,
+          "label": "Take Profit R",
+          "description": "Target reward multiple"
+        }
+      },
+      "supportedRegimes": [
+        "RANGE_BOUND",
+        "LOW_VOLATILITY"
+      ],
+      "certification": null
     },
     {
       "strategyId": "ATP-STRAT-OIL-VOL",
@@ -14447,7 +14627,10 @@
           "LIVE"
         ],
         "supportedAssetClasses": [
-          "COMMODITY"
+          "COMMODITY",
+          "INDEX",
+          "CURRENCY",
+          "CRYPTO"
         ],
         "supportedContractTypes": [
           "CFD"
@@ -14471,7 +14654,72 @@
       },
       "lastSignalAt": null,
       "totalSignalsToday": 0,
-      "autoExecute": false
+      "autoExecute": false,
+      "defaultParameters": {
+        "lookback": 20,
+        "atrPeriod": 14,
+        "emaFast": 20,
+        "emaSlow": 50,
+        "stopAtrMultiplier": 2,
+        "takeProfitRMultiple": 2.2,
+        "bandwidthCapPct": 4
+      },
+      "parameterBounds": {
+        "lookback": {
+          "min": 10,
+          "max": 60,
+          "step": 1,
+          "label": "Squeeze Lookback",
+          "description": "Bollinger & channel compression window"
+        },
+        "atrPeriod": {
+          "min": 5,
+          "max": 50,
+          "step": 1,
+          "label": "ATR Period",
+          "description": "ATR period for stop scaling"
+        },
+        "emaFast": {
+          "min": 5,
+          "max": 60,
+          "step": 1,
+          "label": "EMA Fast",
+          "description": "Fast directional filter"
+        },
+        "emaSlow": {
+          "min": 15,
+          "max": 150,
+          "step": 1,
+          "label": "EMA Slow",
+          "description": "Slow baseline trend"
+        },
+        "stopAtrMultiplier": {
+          "min": 0.8,
+          "max": 4.5,
+          "step": 0.1,
+          "label": "Stop ATR Mult",
+          "description": "Stop-loss ATR multiple"
+        },
+        "takeProfitRMultiple": {
+          "min": 1.2,
+          "max": 5,
+          "step": 0.1,
+          "label": "Take Profit R",
+          "description": "Target reward multiple"
+        },
+        "bandwidthCapPct": {
+          "min": 1,
+          "max": 12,
+          "step": 0.2,
+          "label": "Max Bandwidth %",
+          "description": "Maximum Bollinger width qualifying as compressed"
+        }
+      },
+      "supportedRegimes": [
+        "LOW_VOLATILITY",
+        "BREAKOUT"
+      ],
+      "certification": null
     },
     {
       "strategyId": "ATP-STRAT-BTC-MOMENTUM",
@@ -14497,7 +14745,10 @@
           "LIVE"
         ],
         "supportedAssetClasses": [
-          "CRYPTO"
+          "CRYPTO",
+          "COMMODITY",
+          "INDEX",
+          "CURRENCY"
         ],
         "supportedContractTypes": [
           "CFD",
@@ -14523,11 +14774,839 @@
         "stopAtrMultiplier": 1.8,
         "takeProfitRMultiple": 2.2
       },
+      "lastSignalAt": "2026-12-05T19:38:27.068Z",
+      "totalSignalsToday": 1,
+      "defaultParameters": {
+        "lookback": 16,
+        "atrPeriod": 14,
+        "emaFast": 12,
+        "emaSlow": 36,
+        "rsiPeriod": 14,
+        "rsiBullMin": 52,
+        "rsiBearMax": 48,
+        "stopAtrMultiplier": 1.8,
+        "takeProfitRMultiple": 2.2
+      },
+      "parameterBounds": {
+        "lookback": {
+          "min": 6,
+          "max": 60,
+          "step": 1,
+          "label": "Breakout Window",
+          "description": "N-bar high/low breakout window"
+        },
+        "atrPeriod": {
+          "min": 5,
+          "max": 40,
+          "step": 1,
+          "label": "ATR Period",
+          "description": "Volatility normalization period"
+        },
+        "emaFast": {
+          "min": 5,
+          "max": 40,
+          "step": 1,
+          "label": "EMA Fast",
+          "description": "Fast momentum EMA"
+        },
+        "emaSlow": {
+          "min": 15,
+          "max": 120,
+          "step": 1,
+          "label": "EMA Slow",
+          "description": "Slow trend EMA"
+        },
+        "rsiPeriod": {
+          "min": 6,
+          "max": 30,
+          "step": 1,
+          "label": "RSI Period",
+          "description": "Relative strength period"
+        },
+        "rsiBullMin": {
+          "min": 45,
+          "max": 70,
+          "step": 1,
+          "label": "RSI Bull Floor",
+          "description": "Minimum RSI for long impulse"
+        },
+        "rsiBearMax": {
+          "min": 30,
+          "max": 55,
+          "step": 1,
+          "label": "RSI Bear Ceiling",
+          "description": "Maximum RSI for short impulse"
+        },
+        "stopAtrMultiplier": {
+          "min": 0.8,
+          "max": 4.5,
+          "step": 0.1,
+          "label": "Stop ATR Mult",
+          "description": "ATR stop distance multiple"
+        },
+        "takeProfitRMultiple": {
+          "min": 1.2,
+          "max": 5,
+          "step": 0.1,
+          "label": "Take Profit R",
+          "description": "Target reward multiple"
+        }
+      },
+      "supportedRegimes": [
+        "TRENDING_UP",
+        "TRENDING_DOWN",
+        "BREAKOUT",
+        "HIGH_VOLATILITY"
+      ],
+      "certification": null
+    },
+    {
+      "strategyId": "ATP-STRAT-AI-ALPHA",
+      "name": "AI Alpha Predictor (Multi-Factor Regime)",
+      "version": "2.0.0",
+      "category": "AI_ALPHA_PREDICTOR",
+      "hypothesis": "Synthesizes multi-horizon EMA trend slope, RSI impulse, volatility-adjusted Z-score, and spread-to-ATR efficiency; abstains automatically in ambiguous regimes and only emits asymmetric setups.",
+      "status": "VALIDATED_DEMO",
+      "armedEnvironments": [
+        "DEMO"
+      ],
+      "autoExecute": false,
+      "assignedEpics": [
+        "GOLD",
+        "BTCUSD",
+        "US500"
+      ],
+      "resolution": "MINUTE_15",
+      "supportedRegimes": [
+        "TRENDING_UP",
+        "TRENDING_DOWN",
+        "BREAKOUT",
+        "RANGE_BOUND"
+      ],
+      "compatibility": {
+        "providers": [
+          "CAPITAL_COM"
+        ],
+        "environments": [
+          "DEMO",
+          "LIVE"
+        ],
+        "supportedAssetClasses": [
+          "COMMODITY",
+          "CURRENCY",
+          "INDEX",
+          "CRYPTO",
+          "EQUITY",
+          "ETF"
+        ],
+        "supportedContractTypes": [
+          "CFD",
+          "ROLLING_CASH"
+        ],
+        "minimumResolution": "MINUTE_5",
+        "minimumHistoryBars": 70,
+        "requireStopLoss": true,
+        "requireVolume": false,
+        "maxQuoteAgeMs": 15000,
+        "orderCapabilities": [
+          "MARKET"
+        ]
+      },
+      "defaultParameters": {
+        "lookback": 20,
+        "atrPeriod": 14,
+        "emaFast": 12,
+        "emaSlow": 36,
+        "rsiPeriod": 14,
+        "minConfidenceScore": 65,
+        "stopAtrMultiplier": 1.7,
+        "takeProfitRMultiple": 2.3
+      },
+      "parameters": {
+        "lookback": 20,
+        "atrPeriod": 14,
+        "emaFast": 12,
+        "emaSlow": 36,
+        "rsiPeriod": 14,
+        "minConfidenceScore": 65,
+        "stopAtrMultiplier": 1.7,
+        "takeProfitRMultiple": 2.3
+      },
+      "parameterBounds": {
+        "lookback": {
+          "min": 10,
+          "max": 60,
+          "step": 1,
+          "label": "Factor Window",
+          "description": "Lookback bars for multi-factor scoring"
+        },
+        "atrPeriod": {
+          "min": 7,
+          "max": 35,
+          "step": 1,
+          "label": "ATR Period",
+          "description": "Volatility normalization period"
+        },
+        "emaFast": {
+          "min": 5,
+          "max": 35,
+          "step": 1,
+          "label": "EMA Fast",
+          "description": "Short trend slope period"
+        },
+        "emaSlow": {
+          "min": 15,
+          "max": 120,
+          "step": 1,
+          "label": "EMA Slow",
+          "description": "Baseline trend period"
+        },
+        "rsiPeriod": {
+          "min": 7,
+          "max": 28,
+          "step": 1,
+          "label": "RSI Period",
+          "description": "Momentum oscillator period"
+        },
+        "minConfidenceScore": {
+          "min": 50,
+          "max": 90,
+          "step": 1,
+          "label": "Min Confidence",
+          "description": "Minimum multi-factor confidence to emit signal"
+        },
+        "stopAtrMultiplier": {
+          "min": 0.8,
+          "max": 4,
+          "step": 0.1,
+          "label": "Stop ATR Mult",
+          "description": "Hard stop distance in ATRs"
+        },
+        "takeProfitRMultiple": {
+          "min": 1.5,
+          "max": 5,
+          "step": 0.1,
+          "label": "Take Profit R",
+          "description": "Reward-to-risk target multiple"
+        }
+      },
+      "certification": null,
+      "lastSignalAt": null,
+      "totalSignalsToday": 0
+    },
+    {
+      "strategyId": "ATP-STRAT-SCALP-MASTER",
+      "name": "Scalping Master (Spread-Gated)",
+      "version": "1.1.0",
+      "category": "SCALPING_IMBALANCE",
+      "hypothesis": "Targets high-liquidity 5-minute EMA pullbacks with strict spread-to-ATR efficiency gating so wide-spread sessions automatically suppress trades.",
+      "status": "RESEARCH",
+      "armedEnvironments": [],
+      "autoExecute": false,
+      "assignedEpics": [
+        "EURUSD",
+        "GOLD"
+      ],
+      "resolution": "MINUTE_5",
+      "supportedRegimes": [
+        "TRENDING_UP",
+        "TRENDING_DOWN",
+        "LOW_VOLATILITY"
+      ],
+      "compatibility": {
+        "providers": [
+          "CAPITAL_COM"
+        ],
+        "environments": [
+          "DEMO",
+          "LIVE"
+        ],
+        "supportedAssetClasses": [
+          "CURRENCY",
+          "COMMODITY",
+          "INDEX"
+        ],
+        "supportedContractTypes": [
+          "CFD",
+          "ROLLING_CASH"
+        ],
+        "minimumResolution": "MINUTE_5",
+        "minimumHistoryBars": 60,
+        "requireStopLoss": true,
+        "requireVolume": false,
+        "maxQuoteAgeMs": 10000,
+        "orderCapabilities": [
+          "MARKET"
+        ]
+      },
+      "defaultParameters": {
+        "lookback": 10,
+        "atrPeriod": 10,
+        "emaFast": 8,
+        "emaSlow": 21,
+        "rsiPeriod": 9,
+        "maxSpreadToAtrPct": 22,
+        "stopAtrMultiplier": 1.2,
+        "takeProfitRMultiple": 1.8
+      },
+      "parameters": {
+        "lookback": 10,
+        "atrPeriod": 10,
+        "emaFast": 8,
+        "emaSlow": 21,
+        "rsiPeriod": 9,
+        "maxSpreadToAtrPct": 22,
+        "stopAtrMultiplier": 1.2,
+        "takeProfitRMultiple": 1.8
+      },
+      "parameterBounds": {
+        "lookback": {
+          "min": 5,
+          "max": 30,
+          "step": 1,
+          "label": "Micro Window",
+          "description": "Short pullback lookback"
+        },
+        "atrPeriod": {
+          "min": 5,
+          "max": 25,
+          "step": 1,
+          "label": "ATR Period",
+          "description": "Micro-volatility window"
+        },
+        "emaFast": {
+          "min": 4,
+          "max": 20,
+          "step": 1,
+          "label": "EMA Fast",
+          "description": "Micro-trend EMA"
+        },
+        "emaSlow": {
+          "min": 10,
+          "max": 50,
+          "step": 1,
+          "label": "EMA Slow",
+          "description": "Session anchor EMA"
+        },
+        "rsiPeriod": {
+          "min": 5,
+          "max": 21,
+          "step": 1,
+          "label": "RSI Period",
+          "description": "Fast RSI trigger"
+        },
+        "maxSpreadToAtrPct": {
+          "min": 5,
+          "max": 45,
+          "step": 1,
+          "label": "Max Spread/ATR %",
+          "description": "Cost efficiency ceiling before trade veto"
+        },
+        "stopAtrMultiplier": {
+          "min": 0.6,
+          "max": 3,
+          "step": 0.1,
+          "label": "Stop ATR Mult",
+          "description": "Tight scalp stop in ATRs"
+        },
+        "takeProfitRMultiple": {
+          "min": 1.2,
+          "max": 3.5,
+          "step": 0.1,
+          "label": "Take Profit R",
+          "description": "Target reward multiple"
+        }
+      },
+      "certification": null,
+      "lastSignalAt": null,
+      "totalSignalsToday": 0
+    },
+    {
+      "strategyId": "ATP-STRAT-BREAKOUT-MOMO",
+      "name": "Breakout Momentum",
+      "version": "1.0.0",
+      "category": "BREAKOUT_MOMENTUM",
+      "hypothesis": "Captures expanding multi-bar structural breakouts where completed range expansion exceeds 1.15x ATR and aligns with higher EMA slope.",
+      "status": "VALIDATED_DEMO",
+      "armedEnvironments": [],
+      "autoExecute": false,
+      "assignedEpics": [
+        "US500",
+        "GOLD",
+        "OIL_CRUDE"
+      ],
+      "resolution": "MINUTE_15",
+      "supportedRegimes": [
+        "BREAKOUT",
+        "TRENDING_UP",
+        "TRENDING_DOWN"
+      ],
+      "compatibility": {
+        "providers": [
+          "CAPITAL_COM"
+        ],
+        "environments": [
+          "DEMO",
+          "LIVE"
+        ],
+        "supportedAssetClasses": [
+          "INDEX",
+          "COMMODITY",
+          "CRYPTO",
+          "CURRENCY",
+          "EQUITY"
+        ],
+        "supportedContractTypes": [
+          "CFD",
+          "ROLLING_CASH"
+        ],
+        "minimumResolution": "MINUTE_5",
+        "minimumHistoryBars": 70,
+        "requireStopLoss": true,
+        "requireVolume": false,
+        "maxQuoteAgeMs": 15000,
+        "orderCapabilities": [
+          "MARKET",
+          "STOP"
+        ]
+      },
+      "defaultParameters": {
+        "lookback": 18,
+        "atrPeriod": 14,
+        "emaFast": 15,
+        "emaSlow": 45,
+        "rangeExpansionMin": 1.15,
+        "stopAtrMultiplier": 1.8,
+        "takeProfitRMultiple": 2.4
+      },
+      "parameters": {
+        "lookback": 18,
+        "atrPeriod": 14,
+        "emaFast": 15,
+        "emaSlow": 45,
+        "rangeExpansionMin": 1.15,
+        "stopAtrMultiplier": 1.8,
+        "takeProfitRMultiple": 2.4
+      },
+      "parameterBounds": {
+        "lookback": {
+          "min": 8,
+          "max": 60,
+          "step": 1,
+          "label": "Range Lookback",
+          "description": "Consolidation range lookback bars"
+        },
+        "atrPeriod": {
+          "min": 5,
+          "max": 40,
+          "step": 1,
+          "label": "ATR Period",
+          "description": "Volatility normalization period"
+        },
+        "emaFast": {
+          "min": 5,
+          "max": 40,
+          "step": 1,
+          "label": "EMA Fast",
+          "description": "Fast directional EMA"
+        },
+        "emaSlow": {
+          "min": 15,
+          "max": 120,
+          "step": 1,
+          "label": "EMA Slow",
+          "description": "Slow baseline EMA"
+        },
+        "rangeExpansionMin": {
+          "min": 0.8,
+          "max": 2.5,
+          "step": 0.05,
+          "label": "Min Expansion/ATR",
+          "description": "Minimum breakout candle range vs ATR"
+        },
+        "stopAtrMultiplier": {
+          "min": 0.8,
+          "max": 4,
+          "step": 0.1,
+          "label": "Stop ATR Mult",
+          "description": "Stop-loss ATR multiple"
+        },
+        "takeProfitRMultiple": {
+          "min": 1.5,
+          "max": 5,
+          "step": 0.1,
+          "label": "Take Profit R",
+          "description": "Target reward multiple"
+        }
+      },
+      "certification": null,
+      "lastSignalAt": null,
+      "totalSignalsToday": 0
+    },
+    {
+      "strategyId": "ATP-STRAT-REVERSAL-PRO",
+      "name": "Reversal Hunter Pro",
+      "version": "1.0.0",
+      "category": "REVERSAL_HUNTER",
+      "hypothesis": "Detects exhausted overextensions (RSI < 28 or > 72 plus >1.9 SD Bollinger stretch) with strict mean-reversion confirmation and bounded ATR hard stops.",
+      "status": "RESEARCH",
+      "armedEnvironments": [],
+      "autoExecute": false,
+      "assignedEpics": [
+        "EURUSD",
+        "GBPUSD",
+        "GOLD"
+      ],
+      "resolution": "MINUTE_15",
+      "supportedRegimes": [
+        "RANGE_BOUND",
+        "HIGH_VOLATILITY"
+      ],
+      "compatibility": {
+        "providers": [
+          "CAPITAL_COM"
+        ],
+        "environments": [
+          "DEMO",
+          "LIVE"
+        ],
+        "supportedAssetClasses": [
+          "CURRENCY",
+          "COMMODITY",
+          "INDEX",
+          "EQUITY"
+        ],
+        "supportedContractTypes": [
+          "CFD",
+          "ROLLING_CASH"
+        ],
+        "minimumResolution": "MINUTE_5",
+        "minimumHistoryBars": 70,
+        "requireStopLoss": true,
+        "requireVolume": false,
+        "maxQuoteAgeMs": 15000,
+        "orderCapabilities": [
+          "MARKET",
+          "LIMIT"
+        ]
+      },
+      "defaultParameters": {
+        "lookback": 20,
+        "atrPeriod": 14,
+        "emaFast": 12,
+        "emaSlow": 40,
+        "rsiPeriod": 14,
+        "zScoreThreshold": 1.9,
+        "stopAtrMultiplier": 1.5,
+        "takeProfitRMultiple": 2
+      },
+      "parameters": {
+        "lookback": 20,
+        "atrPeriod": 14,
+        "emaFast": 12,
+        "emaSlow": 40,
+        "rsiPeriod": 14,
+        "zScoreThreshold": 1.9,
+        "stopAtrMultiplier": 1.5,
+        "takeProfitRMultiple": 2
+      },
+      "parameterBounds": {
+        "lookback": {
+          "min": 10,
+          "max": 60,
+          "step": 1,
+          "label": "Band Period",
+          "description": "Bollinger mean & SD lookback"
+        },
+        "atrPeriod": {
+          "min": 5,
+          "max": 40,
+          "step": 1,
+          "label": "ATR Period",
+          "description": "Stop volatility period"
+        },
+        "emaFast": {
+          "min": 5,
+          "max": 35,
+          "step": 1,
+          "label": "EMA Fast",
+          "description": "Short momentum gauge"
+        },
+        "emaSlow": {
+          "min": 15,
+          "max": 120,
+          "step": 1,
+          "label": "EMA Slow",
+          "description": "Trend context gauge"
+        },
+        "rsiPeriod": {
+          "min": 6,
+          "max": 28,
+          "step": 1,
+          "label": "RSI Period",
+          "description": "Exhaustion oscillator period"
+        },
+        "zScoreThreshold": {
+          "min": 1.2,
+          "max": 3.5,
+          "step": 0.1,
+          "label": "Stretch Z-Score",
+          "description": "Standard deviation extreme trigger"
+        },
+        "stopAtrMultiplier": {
+          "min": 0.6,
+          "max": 3.5,
+          "step": 0.1,
+          "label": "Stop ATR Mult",
+          "description": "Hard stop distance in ATRs"
+        },
+        "takeProfitRMultiple": {
+          "min": 1.2,
+          "max": 4.5,
+          "step": 0.1,
+          "label": "Take Profit R",
+          "description": "Target reward multiple"
+        }
+      },
+      "certification": null,
+      "lastSignalAt": null,
+      "totalSignalsToday": 0
+    },
+    {
+      "strategyId": "ATP-STRAT-GRID-PRO",
+      "name": "Grid Trading Pro (ATR-Bounded, Non-Martingale)",
+      "version": "1.0.0",
+      "category": "GRID_BOUNDED",
+      "hypothesis": "Captures range-bound oscillations across volatility-spaced levels using strictly fixed-risk sizing (never martingale) and a mandatory protective stop-loss outside the range.",
+      "status": "RESEARCH",
+      "armedEnvironments": [],
+      "autoExecute": false,
+      "assignedEpics": [
+        "EURUSD",
+        "GBPUSD"
+      ],
+      "resolution": "MINUTE_15",
+      "supportedRegimes": [
+        "RANGE_BOUND",
+        "LOW_VOLATILITY"
+      ],
+      "compatibility": {
+        "providers": [
+          "CAPITAL_COM"
+        ],
+        "environments": [
+          "DEMO",
+          "LIVE"
+        ],
+        "supportedAssetClasses": [
+          "CURRENCY",
+          "COMMODITY",
+          "INDEX"
+        ],
+        "supportedContractTypes": [
+          "CFD",
+          "ROLLING_CASH"
+        ],
+        "minimumResolution": "MINUTE_15",
+        "minimumHistoryBars": 80,
+        "requireStopLoss": true,
+        "requireVolume": false,
+        "maxQuoteAgeMs": 15000,
+        "orderCapabilities": [
+          "MARKET",
+          "LIMIT"
+        ]
+      },
+      "defaultParameters": {
+        "lookback": 24,
+        "atrPeriod": 14,
+        "emaFast": 14,
+        "emaSlow": 42,
+        "gridSpacingAtr": 0.9,
+        "stopAtrMultiplier": 2,
+        "takeProfitRMultiple": 1.6
+      },
+      "parameters": {
+        "lookback": 24,
+        "atrPeriod": 14,
+        "emaFast": 14,
+        "emaSlow": 42,
+        "gridSpacingAtr": 0.9,
+        "stopAtrMultiplier": 2,
+        "takeProfitRMultiple": 1.6
+      },
+      "parameterBounds": {
+        "lookback": {
+          "min": 12,
+          "max": 80,
+          "step": 1,
+          "label": "Range Anchor",
+          "description": "Equilibrium mean lookback"
+        },
+        "atrPeriod": {
+          "min": 7,
+          "max": 40,
+          "step": 1,
+          "label": "ATR Period",
+          "description": "Grid step volatility window"
+        },
+        "emaFast": {
+          "min": 5,
+          "max": 40,
+          "step": 1,
+          "label": "EMA Fast",
+          "description": "Short range slope check"
+        },
+        "emaSlow": {
+          "min": 15,
+          "max": 120,
+          "step": 1,
+          "label": "EMA Slow",
+          "description": "Long trend drift check"
+        },
+        "gridSpacingAtr": {
+          "min": 0.4,
+          "max": 2.5,
+          "step": 0.1,
+          "label": "Grid Step (ATR)",
+          "description": "Entry spacing from mean in ATR multiples"
+        },
+        "stopAtrMultiplier": {
+          "min": 1,
+          "max": 4.5,
+          "step": 0.1,
+          "label": "Hard Stop ATR",
+          "description": "Mandatory protective stop outside grid range"
+        },
+        "takeProfitRMultiple": {
+          "min": 1,
+          "max": 3.5,
+          "step": 0.1,
+          "label": "Take Profit R",
+          "description": "Mean target reward multiple"
+        }
+      },
+      "certification": null,
+      "lastSignalAt": null,
+      "totalSignalsToday": 0
+    },
+    {
+      "strategyId": "ATP-STRAT-ARB-GATE",
+      "name": "Cross-Exchange Arbitrage (Multi-Venue Gated)",
+      "version": "1.0.0",
+      "category": "ARBITRAGE_GATED",
+      "hypothesis": "Requires simultaneous authenticated feeds from two independent venues. Intentionally gated INELIGIBLE on single-venue Capital.com sessions so synthetic cross-exchange spreads are never fabricated.",
+      "status": "RESEARCH",
+      "armedEnvironments": [],
+      "autoExecute": false,
+      "assignedEpics": [
+        "BTCUSD"
+      ],
+      "resolution": "MINUTE_5",
+      "supportedRegimes": [
+        "LOW_VOLATILITY",
+        "RANGE_BOUND"
+      ],
+      "requiresMultiVenue": true,
+      "compatibility": {
+        "providers": [
+          "CAPITAL_COM"
+        ],
+        "environments": [
+          "DEMO",
+          "LIVE"
+        ],
+        "supportedAssetClasses": [
+          "CRYPTO"
+        ],
+        "supportedContractTypes": [
+          "CFD",
+          "ROLLING_CASH"
+        ],
+        "minimumResolution": "MINUTE_5",
+        "minimumHistoryBars": 60,
+        "requireStopLoss": true,
+        "requireVolume": false,
+        "maxQuoteAgeMs": 5000,
+        "orderCapabilities": [
+          "MARKET"
+        ]
+      },
+      "defaultParameters": {
+        "lookback": 12,
+        "atrPeriod": 14,
+        "minNetSpreadBps": 25,
+        "stopAtrMultiplier": 1.5,
+        "takeProfitRMultiple": 1.5
+      },
+      "parameters": {
+        "lookback": 12,
+        "atrPeriod": 14,
+        "minNetSpreadBps": 25,
+        "stopAtrMultiplier": 1.5,
+        "takeProfitRMultiple": 1.5
+      },
+      "parameterBounds": {
+        "lookback": {
+          "min": 5,
+          "max": 40,
+          "step": 1,
+          "label": "Window",
+          "description": "Basis window"
+        },
+        "atrPeriod": {
+          "min": 5,
+          "max": 30,
+          "step": 1,
+          "label": "ATR Period",
+          "description": "Volatility guard period"
+        },
+        "minNetSpreadBps": {
+          "min": 5,
+          "max": 200,
+          "step": 1,
+          "label": "Min Net Basis (bps)",
+          "description": "Minimum post-fee arbitrage edge"
+        },
+        "stopAtrMultiplier": {
+          "min": 0.5,
+          "max": 3,
+          "step": 0.1,
+          "label": "Stop ATR Mult",
+          "description": "Leg-risk protective stop"
+        },
+        "takeProfitRMultiple": {
+          "min": 1,
+          "max": 3,
+          "step": 0.1,
+          "label": "Take Profit R",
+          "description": "Convergence target"
+        }
+      },
+      "certification": null,
       "lastSignalAt": null,
       "totalSignalsToday": 0
     }
   ],
-  "signals": [],
+  "signals": [
+    {
+      "signalId": "sig-c60c468b",
+      "strategyId": "ATP-STRAT-BTC-MOMENTUM",
+      "strategyVersion": "1.0.0",
+      "environment": "DEMO",
+      "instrumentId": "cap-btcusd",
+      "brokerEpic": "BTCUSD",
+      "direction": "SELL",
+      "triggerPrice": 43028.55,
+      "suggestedStop": 44291.9,
+      "suggestedTarget": 40249.2,
+      "rationale": "Bitcoin bearish momentum: EMA(12<36), RSI 47.7, EMA crossover",
+      "status": "EXPIRED",
+      "createdAt": "2026-12-05T19:38:27.068Z",
+      "expiresAt": "2026-12-05T19:48:27.068Z",
+      "linkedCommandId": null
+    }
+  ],
   "orders": [],
   "positions": [],
   "riskPolicy": {
@@ -14571,7 +15650,7 @@
   "tradingDefaults": {
     "revision": 1,
     "defaultSizeMode": "FIXED_FRACTIONAL",
-    "defaultQuantity": 0.5,
+    "defaultQuantity": 0.1,
     "defaultOrderType": "MARKET",
     "defaultStopAtrMultiplier": 1.8,
     "defaultTakeProfitRMultiple": 2.1,
@@ -14596,9 +15675,9 @@
   },
   "leverageMargin": {
     "revision": 1,
-    "preferredLeverageCap": 20,
-    "marginCallWarningPct": 50,
-    "autoReduceMarginBufferPct": 30,
+    "preferredLeverageCap": 10,
+    "marginCallWarningPct": 120,
+    "autoReduceMarginBufferPct": 140,
     "respectBrokerMaxLeverage": true
   },
   "indicatorDefaults": {
@@ -14902,6 +15981,51 @@
     }
   ],
   "diagnostics": [
+    {
+      "id": "diag-1796500212305",
+      "timestamp": "2026-12-05T19:50:12.305Z",
+      "environment": "DEMO",
+      "channel": "REST",
+      "event": "Capital.com DEMO authenticated, reconciled 134 markets & subscribed 40 WS streams",
+      "status": "CONNECTED",
+      "latencyMs": 217
+    },
+    {
+      "id": "diag-1796500109412-eug",
+      "timestamp": "2026-12-05T19:48:29.412Z",
+      "environment": "DEMO",
+      "channel": "WEBSOCKET",
+      "event": "Capital.com DEMO WebSocket subscribed to 40 real-time epics",
+      "status": "CONNECTED",
+      "latencyMs": 0
+    },
+    {
+      "id": "diag-1796500109338",
+      "timestamp": "2026-12-05T19:48:29.338Z",
+      "environment": "DEMO",
+      "channel": "REST",
+      "event": "Capital.com DEMO authenticated, reconciled 132 markets & subscribed 40 WS streams",
+      "status": "CONNECTED",
+      "latencyMs": 227
+    },
+    {
+      "id": "diag-1796499490827-nwh",
+      "timestamp": "2026-12-05T19:38:10.827Z",
+      "environment": "DEMO",
+      "channel": "WEBSOCKET",
+      "event": "Capital.com DEMO WebSocket subscribed to 40 real-time epics",
+      "status": "CONNECTED",
+      "latencyMs": 0
+    },
+    {
+      "id": "diag-1796499490750",
+      "timestamp": "2026-12-05T19:38:10.750Z",
+      "environment": "DEMO",
+      "channel": "REST",
+      "event": "Capital.com DEMO authenticated, reconciled 135 markets & subscribed 40 WS streams",
+      "status": "CONNECTED",
+      "latencyMs": 247
+    },
     {
       "id": "diag-1796497491173-lfh",
       "timestamp": "2026-12-05T19:04:51.173Z",

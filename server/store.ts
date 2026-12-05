@@ -102,19 +102,29 @@ function buildSeedStrategies(): StrategyDefinition[] {
         'When higher-timeframe EMA alignment supports directional expansion, a completed bar close beyond the rolling Donchian channel captures trend continuation net of spread and slippage.',
       status: 'VALIDATED_DEMO',
       armedEnvironments: ['DEMO'],
+      autoExecute: false,
       assignedEpics: ['GOLD', 'SILVER'],
       resolution: 'MINUTE_15',
+      supportedRegimes: ['TRENDING_UP', 'TRENDING_DOWN', 'BREAKOUT'],
       compatibility: {
         providers: ['CAPITAL_COM'],
         environments: ['DEMO', 'LIVE'],
-        supportedAssetClasses: ['COMMODITY', 'INDEX'],
-        supportedContractTypes: ['CFD'],
+        supportedAssetClasses: ['COMMODITY', 'INDEX', 'CURRENCY', 'CRYPTO', 'EQUITY'],
+        supportedContractTypes: ['CFD', 'ROLLING_CASH'],
         minimumResolution: 'MINUTE_5',
         minimumHistoryBars: 80,
         requireStopLoss: true,
         requireVolume: false,
         maxQuoteAgeMs: 15_000,
         orderCapabilities: ['MARKET', 'STOP'],
+      },
+      defaultParameters: {
+        lookback: 20,
+        atrPeriod: 14,
+        emaFast: 20,
+        emaSlow: 50,
+        stopAtrMultiplier: 1.8,
+        takeProfitRMultiple: 2.1,
       },
       parameters: {
         lookback: 20,
@@ -124,6 +134,15 @@ function buildSeedStrategies(): StrategyDefinition[] {
         stopAtrMultiplier: 1.8,
         takeProfitRMultiple: 2.1,
       },
+      parameterBounds: {
+        lookback: { min: 5, max: 100, step: 1, label: 'Channel Lookback', description: 'Completed-bar Donchian breakout window' },
+        atrPeriod: { min: 5, max: 50, step: 1, label: 'ATR Period', description: 'Volatility normalization period' },
+        emaFast: { min: 5, max: 60, step: 1, label: 'EMA Fast', description: 'Fast trend alignment EMA' },
+        emaSlow: { min: 15, max: 200, step: 1, label: 'EMA Slow', description: 'Slow baseline trend EMA' },
+        stopAtrMultiplier: { min: 0.5, max: 5.0, step: 0.1, label: 'Stop ATR Mult', description: 'Initial stop distance in ATR multiples' },
+        takeProfitRMultiple: { min: 1.0, max: 6.0, step: 0.1, label: 'Take Profit R', description: 'Reward-to-risk target multiple' },
+      },
+      certification: null,
       lastSignalAt: null,
       totalSignalsToday: 0,
     },
@@ -136,12 +155,14 @@ function buildSeedStrategies(): StrategyDefinition[] {
         'In non-trending liquid sessions, rolling Z-score extremes revert toward the rolling central mean under strict ATR stop bounds without martingale or grid averaging.',
       status: 'VALIDATED_DEMO',
       armedEnvironments: [],
+      autoExecute: false,
       assignedEpics: ['GOLD', 'EURUSD'],
       resolution: 'MINUTE_15',
+      supportedRegimes: ['RANGE_BOUND', 'LOW_VOLATILITY'],
       compatibility: {
         providers: ['CAPITAL_COM'],
         environments: ['DEMO', 'LIVE'],
-        supportedAssetClasses: ['COMMODITY', 'CURRENCY'],
+        supportedAssetClasses: ['COMMODITY', 'CURRENCY', 'INDEX', 'EQUITY'],
         supportedContractTypes: ['CFD', 'ROLLING_CASH'],
         minimumResolution: 'MINUTE_5',
         minimumHistoryBars: 80,
@@ -150,6 +171,15 @@ function buildSeedStrategies(): StrategyDefinition[] {
         maxQuoteAgeMs: 15_000,
         orderCapabilities: ['MARKET', 'LIMIT'],
       },
+      defaultParameters: {
+        lookback: 24,
+        atrPeriod: 14,
+        emaFast: 12,
+        emaSlow: 36,
+        zScoreThreshold: 1.8,
+        stopAtrMultiplier: 1.6,
+        takeProfitRMultiple: 1.8,
+      },
       parameters: {
         lookback: 24,
         atrPeriod: 14,
@@ -157,7 +187,18 @@ function buildSeedStrategies(): StrategyDefinition[] {
         emaSlow: 36,
         zScoreThreshold: 1.8,
         stopAtrMultiplier: 1.6,
+        takeProfitRMultiple: 1.8,
       },
+      parameterBounds: {
+        lookback: { min: 10, max: 80, step: 1, label: 'Mean Window', description: 'Rolling mean & standard deviation period' },
+        atrPeriod: { min: 5, max: 50, step: 1, label: 'ATR Period', description: 'Stop volatility window' },
+        emaFast: { min: 5, max: 40, step: 1, label: 'EMA Fast', description: 'Short-term slope filter' },
+        emaSlow: { min: 15, max: 120, step: 1, label: 'EMA Slow', description: 'Macro equilibrium filter' },
+        zScoreThreshold: { min: 1.0, max: 3.5, step: 0.1, label: 'Z-Score Trigger', description: 'Minimum standard deviation stretch' },
+        stopAtrMultiplier: { min: 0.5, max: 4.0, step: 0.1, label: 'Stop ATR Mult', description: 'Hard stop distance in ATR multiples' },
+        takeProfitRMultiple: { min: 1.0, max: 4.0, step: 0.1, label: 'Take Profit R', description: 'Target reward multiple' },
+      },
+      certification: null,
       lastSignalAt: null,
       totalSignalsToday: 0,
     },
@@ -170,13 +211,15 @@ function buildSeedStrategies(): StrategyDefinition[] {
         'Following Bollinger bandwidth compression in liquid energy CFDs, completed-bar expansion beyond the N-bar channel initiates directional momentum.',
       status: 'VALIDATED_DEMO',
       armedEnvironments: ['DEMO'],
+      autoExecute: false,
       assignedEpics: ['OIL_CRUDE', 'OIL_BRENT'],
       resolution: 'MINUTE_15',
+      supportedRegimes: ['LOW_VOLATILITY', 'BREAKOUT'],
       compatibility: {
         providers: ['CAPITAL_COM'],
         environments: ['DEMO', 'LIVE'],
-        supportedAssetClasses: ['COMMODITY'],
-        supportedContractTypes: ['CFD'],
+        supportedAssetClasses: ['COMMODITY', 'INDEX', 'CURRENCY', 'CRYPTO'],
+        supportedContractTypes: ['CFD', 'ROLLING_CASH'],
         minimumResolution: 'MINUTE_15',
         minimumHistoryBars: 80,
         requireStopLoss: true,
@@ -184,14 +227,34 @@ function buildSeedStrategies(): StrategyDefinition[] {
         maxQuoteAgeMs: 15_000,
         orderCapabilities: ['MARKET'],
       },
+      defaultParameters: {
+        lookback: 20,
+        atrPeriod: 14,
+        emaFast: 20,
+        emaSlow: 50,
+        stopAtrMultiplier: 2.0,
+        takeProfitRMultiple: 2.2,
+        bandwidthCapPct: 4.0,
+      },
       parameters: {
         lookback: 20,
         atrPeriod: 14,
         emaFast: 20,
         emaSlow: 50,
         stopAtrMultiplier: 2.0,
+        takeProfitRMultiple: 2.2,
         bandwidthCapPct: 4.0,
       },
+      parameterBounds: {
+        lookback: { min: 10, max: 60, step: 1, label: 'Squeeze Lookback', description: 'Bollinger & channel compression window' },
+        atrPeriod: { min: 5, max: 50, step: 1, label: 'ATR Period', description: 'ATR period for stop scaling' },
+        emaFast: { min: 5, max: 60, step: 1, label: 'EMA Fast', description: 'Fast directional filter' },
+        emaSlow: { min: 15, max: 150, step: 1, label: 'EMA Slow', description: 'Slow baseline trend' },
+        stopAtrMultiplier: { min: 0.8, max: 4.5, step: 0.1, label: 'Stop ATR Mult', description: 'Stop-loss ATR multiple' },
+        takeProfitRMultiple: { min: 1.2, max: 5.0, step: 0.1, label: 'Take Profit R', description: 'Target reward multiple' },
+        bandwidthCapPct: { min: 1.0, max: 12.0, step: 0.2, label: 'Max Bandwidth %', description: 'Maximum Bollinger width qualifying as compressed' },
+      },
+      certification: null,
       lastSignalAt: null,
       totalSignalsToday: 0,
     },
@@ -207,10 +270,11 @@ function buildSeedStrategies(): StrategyDefinition[] {
       autoExecute: false,
       assignedEpics: ['BTCUSD'],
       resolution: 'MINUTE_15',
+      supportedRegimes: ['TRENDING_UP', 'TRENDING_DOWN', 'BREAKOUT', 'HIGH_VOLATILITY'],
       compatibility: {
         providers: ['CAPITAL_COM'],
         environments: ['DEMO', 'LIVE'],
-        supportedAssetClasses: ['CRYPTO'],
+        supportedAssetClasses: ['CRYPTO', 'COMMODITY', 'INDEX', 'CURRENCY'],
         supportedContractTypes: ['CFD', 'ROLLING_CASH'],
         minimumResolution: 'MINUTE_5',
         minimumHistoryBars: 60,
@@ -218,6 +282,17 @@ function buildSeedStrategies(): StrategyDefinition[] {
         requireVolume: false,
         maxQuoteAgeMs: 15_000,
         orderCapabilities: ['MARKET'],
+      },
+      defaultParameters: {
+        lookback: 16,
+        atrPeriod: 14,
+        emaFast: 12,
+        emaSlow: 36,
+        rsiPeriod: 14,
+        rsiBullMin: 52,
+        rsiBearMax: 48,
+        stopAtrMultiplier: 1.8,
+        takeProfitRMultiple: 2.2,
       },
       parameters: {
         lookback: 16,
@@ -230,6 +305,358 @@ function buildSeedStrategies(): StrategyDefinition[] {
         stopAtrMultiplier: 1.8,
         takeProfitRMultiple: 2.2,
       },
+      parameterBounds: {
+        lookback: { min: 6, max: 60, step: 1, label: 'Breakout Window', description: 'N-bar high/low breakout window' },
+        atrPeriod: { min: 5, max: 40, step: 1, label: 'ATR Period', description: 'Volatility normalization period' },
+        emaFast: { min: 5, max: 40, step: 1, label: 'EMA Fast', description: 'Fast momentum EMA' },
+        emaSlow: { min: 15, max: 120, step: 1, label: 'EMA Slow', description: 'Slow trend EMA' },
+        rsiPeriod: { min: 6, max: 30, step: 1, label: 'RSI Period', description: 'Relative strength period' },
+        rsiBullMin: { min: 45, max: 70, step: 1, label: 'RSI Bull Floor', description: 'Minimum RSI for long impulse' },
+        rsiBearMax: { min: 30, max: 55, step: 1, label: 'RSI Bear Ceiling', description: 'Maximum RSI for short impulse' },
+        stopAtrMultiplier: { min: 0.8, max: 4.5, step: 0.1, label: 'Stop ATR Mult', description: 'ATR stop distance multiple' },
+        takeProfitRMultiple: { min: 1.2, max: 5.0, step: 0.1, label: 'Take Profit R', description: 'Target reward multiple' },
+      },
+      certification: null,
+      lastSignalAt: null,
+      totalSignalsToday: 0,
+    },
+    {
+      strategyId: 'ATP-STRAT-AI-ALPHA',
+      name: 'AI Alpha Predictor (Multi-Factor Regime)',
+      version: '2.0.0',
+      category: 'AI_ALPHA_PREDICTOR',
+      hypothesis:
+        'Synthesizes multi-horizon EMA trend slope, RSI impulse, volatility-adjusted Z-score, and spread-to-ATR efficiency; abstains automatically in ambiguous regimes and only emits asymmetric setups.',
+      status: 'VALIDATED_DEMO',
+      armedEnvironments: ['DEMO'],
+      autoExecute: false,
+      assignedEpics: ['GOLD', 'BTCUSD', 'US500'],
+      resolution: 'MINUTE_15',
+      supportedRegimes: ['TRENDING_UP', 'TRENDING_DOWN', 'BREAKOUT', 'RANGE_BOUND'],
+      compatibility: {
+        providers: ['CAPITAL_COM'],
+        environments: ['DEMO', 'LIVE'],
+        supportedAssetClasses: ['COMMODITY', 'CURRENCY', 'INDEX', 'CRYPTO', 'EQUITY', 'ETF'],
+        supportedContractTypes: ['CFD', 'ROLLING_CASH'],
+        minimumResolution: 'MINUTE_5',
+        minimumHistoryBars: 70,
+        requireStopLoss: true,
+        requireVolume: false,
+        maxQuoteAgeMs: 15_000,
+        orderCapabilities: ['MARKET'],
+      },
+      defaultParameters: {
+        lookback: 20,
+        atrPeriod: 14,
+        emaFast: 12,
+        emaSlow: 36,
+        rsiPeriod: 14,
+        minConfidenceScore: 65,
+        stopAtrMultiplier: 1.7,
+        takeProfitRMultiple: 2.3,
+      },
+      parameters: {
+        lookback: 20,
+        atrPeriod: 14,
+        emaFast: 12,
+        emaSlow: 36,
+        rsiPeriod: 14,
+        minConfidenceScore: 65,
+        stopAtrMultiplier: 1.7,
+        takeProfitRMultiple: 2.3,
+      },
+      parameterBounds: {
+        lookback: { min: 10, max: 60, step: 1, label: 'Factor Window', description: 'Lookback bars for multi-factor scoring' },
+        atrPeriod: { min: 7, max: 35, step: 1, label: 'ATR Period', description: 'Volatility normalization period' },
+        emaFast: { min: 5, max: 35, step: 1, label: 'EMA Fast', description: 'Short trend slope period' },
+        emaSlow: { min: 15, max: 120, step: 1, label: 'EMA Slow', description: 'Baseline trend period' },
+        rsiPeriod: { min: 7, max: 28, step: 1, label: 'RSI Period', description: 'Momentum oscillator period' },
+        minConfidenceScore: { min: 50, max: 90, step: 1, label: 'Min Confidence', description: 'Minimum multi-factor confidence to emit signal' },
+        stopAtrMultiplier: { min: 0.8, max: 4.0, step: 0.1, label: 'Stop ATR Mult', description: 'Hard stop distance in ATRs' },
+        takeProfitRMultiple: { min: 1.5, max: 5.0, step: 0.1, label: 'Take Profit R', description: 'Reward-to-risk target multiple' },
+      },
+      certification: null,
+      lastSignalAt: null,
+      totalSignalsToday: 0,
+    },
+    {
+      strategyId: 'ATP-STRAT-SCALP-MASTER',
+      name: 'Scalping Master (Spread-Gated)',
+      version: '1.1.0',
+      category: 'SCALPING_IMBALANCE',
+      hypothesis:
+        'Targets high-liquidity 5-minute EMA pullbacks with strict spread-to-ATR efficiency gating so wide-spread sessions automatically suppress trades.',
+      status: 'RESEARCH',
+      armedEnvironments: [],
+      autoExecute: false,
+      assignedEpics: ['EURUSD', 'GOLD'],
+      resolution: 'MINUTE_5',
+      supportedRegimes: ['TRENDING_UP', 'TRENDING_DOWN', 'LOW_VOLATILITY'],
+      compatibility: {
+        providers: ['CAPITAL_COM'],
+        environments: ['DEMO', 'LIVE'],
+        supportedAssetClasses: ['CURRENCY', 'COMMODITY', 'INDEX'],
+        supportedContractTypes: ['CFD', 'ROLLING_CASH'],
+        minimumResolution: 'MINUTE_5',
+        minimumHistoryBars: 60,
+        requireStopLoss: true,
+        requireVolume: false,
+        maxQuoteAgeMs: 10_000,
+        orderCapabilities: ['MARKET'],
+      },
+      defaultParameters: {
+        lookback: 10,
+        atrPeriod: 10,
+        emaFast: 8,
+        emaSlow: 21,
+        rsiPeriod: 9,
+        maxSpreadToAtrPct: 22,
+        stopAtrMultiplier: 1.2,
+        takeProfitRMultiple: 1.8,
+      },
+      parameters: {
+        lookback: 10,
+        atrPeriod: 10,
+        emaFast: 8,
+        emaSlow: 21,
+        rsiPeriod: 9,
+        maxSpreadToAtrPct: 22,
+        stopAtrMultiplier: 1.2,
+        takeProfitRMultiple: 1.8,
+      },
+      parameterBounds: {
+        lookback: { min: 5, max: 30, step: 1, label: 'Micro Window', description: 'Short pullback lookback' },
+        atrPeriod: { min: 5, max: 25, step: 1, label: 'ATR Period', description: 'Micro-volatility window' },
+        emaFast: { min: 4, max: 20, step: 1, label: 'EMA Fast', description: 'Micro-trend EMA' },
+        emaSlow: { min: 10, max: 50, step: 1, label: 'EMA Slow', description: 'Session anchor EMA' },
+        rsiPeriod: { min: 5, max: 21, step: 1, label: 'RSI Period', description: 'Fast RSI trigger' },
+        maxSpreadToAtrPct: { min: 5, max: 45, step: 1, label: 'Max Spread/ATR %', description: 'Cost efficiency ceiling before trade veto' },
+        stopAtrMultiplier: { min: 0.6, max: 3.0, step: 0.1, label: 'Stop ATR Mult', description: 'Tight scalp stop in ATRs' },
+        takeProfitRMultiple: { min: 1.2, max: 3.5, step: 0.1, label: 'Take Profit R', description: 'Target reward multiple' },
+      },
+      certification: null,
+      lastSignalAt: null,
+      totalSignalsToday: 0,
+    },
+    {
+      strategyId: 'ATP-STRAT-BREAKOUT-MOMO',
+      name: 'Breakout Momentum',
+      version: '1.0.0',
+      category: 'BREAKOUT_MOMENTUM',
+      hypothesis:
+        'Captures expanding multi-bar structural breakouts where completed range expansion exceeds 1.15x ATR and aligns with higher EMA slope.',
+      status: 'VALIDATED_DEMO',
+      armedEnvironments: [],
+      autoExecute: false,
+      assignedEpics: ['US500', 'GOLD', 'OIL_CRUDE'],
+      resolution: 'MINUTE_15',
+      supportedRegimes: ['BREAKOUT', 'TRENDING_UP', 'TRENDING_DOWN'],
+      compatibility: {
+        providers: ['CAPITAL_COM'],
+        environments: ['DEMO', 'LIVE'],
+        supportedAssetClasses: ['INDEX', 'COMMODITY', 'CRYPTO', 'CURRENCY', 'EQUITY'],
+        supportedContractTypes: ['CFD', 'ROLLING_CASH'],
+        minimumResolution: 'MINUTE_5',
+        minimumHistoryBars: 70,
+        requireStopLoss: true,
+        requireVolume: false,
+        maxQuoteAgeMs: 15_000,
+        orderCapabilities: ['MARKET', 'STOP'],
+      },
+      defaultParameters: {
+        lookback: 18,
+        atrPeriod: 14,
+        emaFast: 15,
+        emaSlow: 45,
+        rangeExpansionMin: 1.15,
+        stopAtrMultiplier: 1.8,
+        takeProfitRMultiple: 2.4,
+      },
+      parameters: {
+        lookback: 18,
+        atrPeriod: 14,
+        emaFast: 15,
+        emaSlow: 45,
+        rangeExpansionMin: 1.15,
+        stopAtrMultiplier: 1.8,
+        takeProfitRMultiple: 2.4,
+      },
+      parameterBounds: {
+        lookback: { min: 8, max: 60, step: 1, label: 'Range Lookback', description: 'Consolidation range lookback bars' },
+        atrPeriod: { min: 5, max: 40, step: 1, label: 'ATR Period', description: 'Volatility normalization period' },
+        emaFast: { min: 5, max: 40, step: 1, label: 'EMA Fast', description: 'Fast directional EMA' },
+        emaSlow: { min: 15, max: 120, step: 1, label: 'EMA Slow', description: 'Slow baseline EMA' },
+        rangeExpansionMin: { min: 0.8, max: 2.5, step: 0.05, label: 'Min Expansion/ATR', description: 'Minimum breakout candle range vs ATR' },
+        stopAtrMultiplier: { min: 0.8, max: 4.0, step: 0.1, label: 'Stop ATR Mult', description: 'Stop-loss ATR multiple' },
+        takeProfitRMultiple: { min: 1.5, max: 5.0, step: 0.1, label: 'Take Profit R', description: 'Target reward multiple' },
+      },
+      certification: null,
+      lastSignalAt: null,
+      totalSignalsToday: 0,
+    },
+    {
+      strategyId: 'ATP-STRAT-REVERSAL-PRO',
+      name: 'Reversal Hunter Pro',
+      version: '1.0.0',
+      category: 'REVERSAL_HUNTER',
+      hypothesis:
+        'Detects exhausted overextensions (RSI < 28 or > 72 plus >1.9 SD Bollinger stretch) with strict mean-reversion confirmation and bounded ATR hard stops.',
+      status: 'RESEARCH',
+      armedEnvironments: [],
+      autoExecute: false,
+      assignedEpics: ['EURUSD', 'GBPUSD', 'GOLD'],
+      resolution: 'MINUTE_15',
+      supportedRegimes: ['RANGE_BOUND', 'HIGH_VOLATILITY'],
+      compatibility: {
+        providers: ['CAPITAL_COM'],
+        environments: ['DEMO', 'LIVE'],
+        supportedAssetClasses: ['CURRENCY', 'COMMODITY', 'INDEX', 'EQUITY'],
+        supportedContractTypes: ['CFD', 'ROLLING_CASH'],
+        minimumResolution: 'MINUTE_5',
+        minimumHistoryBars: 70,
+        requireStopLoss: true,
+        requireVolume: false,
+        maxQuoteAgeMs: 15_000,
+        orderCapabilities: ['MARKET', 'LIMIT'],
+      },
+      defaultParameters: {
+        lookback: 20,
+        atrPeriod: 14,
+        emaFast: 12,
+        emaSlow: 40,
+        rsiPeriod: 14,
+        zScoreThreshold: 1.9,
+        stopAtrMultiplier: 1.5,
+        takeProfitRMultiple: 2.0,
+      },
+      parameters: {
+        lookback: 20,
+        atrPeriod: 14,
+        emaFast: 12,
+        emaSlow: 40,
+        rsiPeriod: 14,
+        zScoreThreshold: 1.9,
+        stopAtrMultiplier: 1.5,
+        takeProfitRMultiple: 2.0,
+      },
+      parameterBounds: {
+        lookback: { min: 10, max: 60, step: 1, label: 'Band Period', description: 'Bollinger mean & SD lookback' },
+        atrPeriod: { min: 5, max: 40, step: 1, label: 'ATR Period', description: 'Stop volatility period' },
+        emaFast: { min: 5, max: 35, step: 1, label: 'EMA Fast', description: 'Short momentum gauge' },
+        emaSlow: { min: 15, max: 120, step: 1, label: 'EMA Slow', description: 'Trend context gauge' },
+        rsiPeriod: { min: 6, max: 28, step: 1, label: 'RSI Period', description: 'Exhaustion oscillator period' },
+        zScoreThreshold: { min: 1.2, max: 3.5, step: 0.1, label: 'Stretch Z-Score', description: 'Standard deviation extreme trigger' },
+        stopAtrMultiplier: { min: 0.6, max: 3.5, step: 0.1, label: 'Stop ATR Mult', description: 'Hard stop distance in ATRs' },
+        takeProfitRMultiple: { min: 1.2, max: 4.5, step: 0.1, label: 'Take Profit R', description: 'Target reward multiple' },
+      },
+      certification: null,
+      lastSignalAt: null,
+      totalSignalsToday: 0,
+    },
+    {
+      strategyId: 'ATP-STRAT-GRID-PRO',
+      name: 'Grid Trading Pro (ATR-Bounded, Non-Martingale)',
+      version: '1.0.0',
+      category: 'GRID_BOUNDED',
+      hypothesis:
+        'Captures range-bound oscillations across volatility-spaced levels using strictly fixed-risk sizing (never martingale) and a mandatory protective stop-loss outside the range.',
+      status: 'RESEARCH',
+      armedEnvironments: [],
+      autoExecute: false,
+      assignedEpics: ['EURUSD', 'GBPUSD'],
+      resolution: 'MINUTE_15',
+      supportedRegimes: ['RANGE_BOUND', 'LOW_VOLATILITY'],
+      compatibility: {
+        providers: ['CAPITAL_COM'],
+        environments: ['DEMO', 'LIVE'],
+        supportedAssetClasses: ['CURRENCY', 'COMMODITY', 'INDEX'],
+        supportedContractTypes: ['CFD', 'ROLLING_CASH'],
+        minimumResolution: 'MINUTE_15',
+        minimumHistoryBars: 80,
+        requireStopLoss: true,
+        requireVolume: false,
+        maxQuoteAgeMs: 15_000,
+        orderCapabilities: ['MARKET', 'LIMIT'],
+      },
+      defaultParameters: {
+        lookback: 24,
+        atrPeriod: 14,
+        emaFast: 14,
+        emaSlow: 42,
+        gridSpacingAtr: 0.9,
+        stopAtrMultiplier: 2.0,
+        takeProfitRMultiple: 1.6,
+      },
+      parameters: {
+        lookback: 24,
+        atrPeriod: 14,
+        emaFast: 14,
+        emaSlow: 42,
+        gridSpacingAtr: 0.9,
+        stopAtrMultiplier: 2.0,
+        takeProfitRMultiple: 1.6,
+      },
+      parameterBounds: {
+        lookback: { min: 12, max: 80, step: 1, label: 'Range Anchor', description: 'Equilibrium mean lookback' },
+        atrPeriod: { min: 7, max: 40, step: 1, label: 'ATR Period', description: 'Grid step volatility window' },
+        emaFast: { min: 5, max: 40, step: 1, label: 'EMA Fast', description: 'Short range slope check' },
+        emaSlow: { min: 15, max: 120, step: 1, label: 'EMA Slow', description: 'Long trend drift check' },
+        gridSpacingAtr: { min: 0.4, max: 2.5, step: 0.1, label: 'Grid Step (ATR)', description: 'Entry spacing from mean in ATR multiples' },
+        stopAtrMultiplier: { min: 1.0, max: 4.5, step: 0.1, label: 'Hard Stop ATR', description: 'Mandatory protective stop outside grid range' },
+        takeProfitRMultiple: { min: 1.0, max: 3.5, step: 0.1, label: 'Take Profit R', description: 'Mean target reward multiple' },
+      },
+      certification: null,
+      lastSignalAt: null,
+      totalSignalsToday: 0,
+    },
+    {
+      strategyId: 'ATP-STRAT-ARB-GATE',
+      name: 'Cross-Exchange Arbitrage (Multi-Venue Gated)',
+      version: '1.0.0',
+      category: 'ARBITRAGE_GATED',
+      hypothesis:
+        'Requires simultaneous authenticated feeds from two independent venues. Intentionally gated INELIGIBLE on single-venue Capital.com sessions so synthetic cross-exchange spreads are never fabricated.',
+      status: 'RESEARCH',
+      armedEnvironments: [],
+      autoExecute: false,
+      assignedEpics: ['BTCUSD'],
+      resolution: 'MINUTE_5',
+      supportedRegimes: ['LOW_VOLATILITY', 'RANGE_BOUND'],
+      requiresMultiVenue: true,
+      compatibility: {
+        providers: ['CAPITAL_COM'],
+        environments: ['DEMO', 'LIVE'],
+        supportedAssetClasses: ['CRYPTO'],
+        supportedContractTypes: ['CFD', 'ROLLING_CASH'],
+        minimumResolution: 'MINUTE_5',
+        minimumHistoryBars: 60,
+        requireStopLoss: true,
+        requireVolume: false,
+        maxQuoteAgeMs: 5_000,
+        orderCapabilities: ['MARKET'],
+      },
+      defaultParameters: {
+        lookback: 12,
+        atrPeriod: 14,
+        minNetSpreadBps: 25,
+        stopAtrMultiplier: 1.5,
+        takeProfitRMultiple: 1.5,
+      },
+      parameters: {
+        lookback: 12,
+        atrPeriod: 14,
+        minNetSpreadBps: 25,
+        stopAtrMultiplier: 1.5,
+        takeProfitRMultiple: 1.5,
+      },
+      parameterBounds: {
+        lookback: { min: 5, max: 40, step: 1, label: 'Window', description: 'Basis window' },
+        atrPeriod: { min: 5, max: 30, step: 1, label: 'ATR Period', description: 'Volatility guard period' },
+        minNetSpreadBps: { min: 5, max: 200, step: 1, label: 'Min Net Basis (bps)', description: 'Minimum post-fee arbitrage edge' },
+        stopAtrMultiplier: { min: 0.5, max: 3.0, step: 0.1, label: 'Stop ATR Mult', description: 'Leg-risk protective stop' },
+        takeProfitRMultiple: { min: 1.0, max: 3.0, step: 0.1, label: 'Take Profit R', description: 'Convergence target' },
+      },
+      certification: null,
       lastSignalAt: null,
       totalSignalsToday: 0,
     },
@@ -532,7 +959,7 @@ export function createInitialState(): PersistedState {
     tradingDefaults: {
       revision: 1,
       defaultSizeMode: 'FIXED_FRACTIONAL',
-      defaultQuantity: 0.5,
+      defaultQuantity: 0.1,
       defaultOrderType: 'MARKET',
       defaultStopAtrMultiplier: 1.8,
       defaultTakeProfitRMultiple: 2.1,
@@ -557,9 +984,9 @@ export function createInitialState(): PersistedState {
     },
     leverageMargin: {
       revision: 1,
-      preferredLeverageCap: 20,
-      marginCallWarningPct: 50,
-      autoReduceMarginBufferPct: 30,
+      preferredLeverageCap: 10,
+      marginCallWarningPct: 120,
+      autoReduceMarginBufferPct: 140,
       respectBrokerMaxLeverage: true,
     },
     indicatorDefaults: {
@@ -802,8 +1229,9 @@ export class StateStore {
       }
     }
 
-    // Ensure new seed strategies (e.g. Bitcoin Momentum) are merged into existing persisted stores
+    // Ensure new seed strategies & parameterBounds/defaultParameters/regimes are merged into persisted stores
     const seedStrategies = buildSeedStrategies();
+    const seedById = new Map(seedStrategies.map((st) => [st.strategyId, st]));
     const existingIds = new Set(s.strategies.map((st) => st.strategyId));
     for (const seedStrat of seedStrategies) {
       if (!existingIds.has(seedStrat.strategyId)) {
@@ -816,6 +1244,63 @@ export class StateStore {
         strat.autoExecute = false;
         changed = true;
       }
+      const seedMatch = seedById.get(strat.strategyId);
+      if (seedMatch) {
+        if (!strat.defaultParameters) {
+          strat.defaultParameters = { ...seedMatch.defaultParameters };
+          changed = true;
+        }
+        if (!strat.parameterBounds) {
+          strat.parameterBounds = seedMatch.parameterBounds;
+          changed = true;
+        }
+        if (!strat.supportedRegimes) {
+          strat.supportedRegimes = seedMatch.supportedRegimes;
+          changed = true;
+        }
+        if (seedMatch.requiresMultiVenue !== undefined && strat.requiresMultiVenue === undefined) {
+          strat.requiresMultiVenue = seedMatch.requiresMultiVenue;
+          changed = true;
+        }
+        if (strat.certification === undefined) {
+          strat.certification = null;
+          changed = true;
+        }
+        // Broaden supportedAssetClasses to match upgraded seed definitions so owners can assign any eligible Capital.com asset
+        const missingClasses = seedMatch.compatibility.supportedAssetClasses.filter(
+          (c) => !strat.compatibility.supportedAssetClasses.includes(c)
+        );
+        if (missingClasses.length > 0) {
+          strat.compatibility.supportedAssetClasses = Array.from(
+            new Set([...strat.compatibility.supportedAssetClasses, ...missingClasses])
+          );
+          changed = true;
+        }
+      }
+    }
+
+    // Calibrate legacy uncalibrated leverage defaults (20 / 50 / 30 -> 10 / 120 / 140)
+    if (
+      s.leverageMargin &&
+      s.leverageMargin.preferredLeverageCap === 20 &&
+      s.leverageMargin.marginCallWarningPct === 50 &&
+      s.leverageMargin.autoReduceMarginBufferPct === 30
+    ) {
+      s.leverageMargin.preferredLeverageCap = 10;
+      s.leverageMargin.marginCallWarningPct = 120;
+      s.leverageMargin.autoReduceMarginBufferPct = 140;
+      s.leverageMargin.respectBrokerMaxLeverage = true;
+      changed = true;
+    }
+
+    // Calibrate untouched revision-1 legacy defaultQuantity (0.5 -> 0.1)
+    if (
+      s.tradingDefaults &&
+      s.tradingDefaults.revision === 1 &&
+      s.tradingDefaults.defaultQuantity === 0.5
+    ) {
+      s.tradingDefaults.defaultQuantity = 0.1;
+      changed = true;
     }
 
     // Strip simulated diagnostics & timeout flags

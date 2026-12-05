@@ -4,6 +4,7 @@ import { CommandPalette } from './components/CommandPalette.tsx';
 import { DragDockWorkspace } from './components/DragDockWorkspace.tsx';
 import { Shell } from './components/Shell.tsx';
 import { TradingProvider, useTrading } from './context/TradingContext.tsx';
+import { AtheerAiView } from './views/AtheerAiView.tsx';
 import {
   CalendarNewsView,
   RiskCenterView,
@@ -87,6 +88,8 @@ function WorkstationRouter() {
       case 'portfolio':
         return <PortfolioView />;
 
+      case 'ai_intelligence':
+        return <AtheerAiView />;
       case 'strategies':
       case 'settings_strategies':
         return <StrategiesView />;

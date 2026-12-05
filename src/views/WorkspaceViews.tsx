@@ -493,6 +493,8 @@ export function MarketWatchView() {
                 <th className="py-2.5 px-3 font-medium text-right">Bid</th>
                 <th className="py-2.5 px-3 font-medium text-right">Ask</th>
                 <th className="py-2.5 px-3 font-medium text-right">Spread</th>
+                <th className="py-2.5 px-3 font-medium text-right">Lev / Margin</th>
+                <th className="py-2.5 px-3 font-medium text-right">Volume</th>
                 <th className="py-2.5 px-3 font-medium text-right">24h</th>
                 <th className="py-2.5 px-3 font-medium">Status</th>
                 <th className="py-2.5 px-3 font-medium text-right">Actions</th>
@@ -501,7 +503,7 @@ export function MarketWatchView() {
             <tbody>
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-10 text-center text-[var(--text-muted)]">
+                  <td colSpan={11} className="py-10 text-center text-[var(--text-muted)]">
                     No Capital.com markets match the current filter. Connect API Vault and click Sync Catalogue to load real instruments.
                   </td>
                 </tr>
@@ -535,6 +537,12 @@ export function MarketWatchView() {
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums">{q?.ask ?? '—'}</td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--text-secondary)]">
                         {q?.spread ?? '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[11px]">
+                        {inst.spec.leverageMax}x ({inst.spec.marginFactorPct.toFixed(1)}%)
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[11px] text-[var(--text-secondary)]">
+                        {q?.lastTradedVolume != null ? q.lastTradedVolume : '—'}
                       </td>
                       <td
                         className={`py-2.5 px-3 text-right font-mono tabular-nums ${
@@ -863,6 +871,21 @@ export function InstrumentExplorerView() {
                 <div className="text-[11px] text-[var(--text-muted)]">Max Leverage / Margin</div>
                 <div className="mt-0.5">
                   {inspected.spec.leverageMax}x ({inspected.spec.marginFactorPct}%)
+                </div>
+              </div>
+              <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <div className="text-[11px] text-[var(--text-muted)]">Overnight Fee (L / S)</div>
+                <div className="mt-0.5">
+                  {inspected.spec.overnightFeeLongPct}% / {inspected.spec.overnightFeeShortPct}%
+                </div>
+              </div>
+              <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <div className="text-[11px] text-[var(--text-muted)]">Min Stop / Volume</div>
+                <div className="mt-0.5">
+                  {inspected.spec.minStopDistancePct}% ·{' '}
+                  {inspectedQuote?.lastTradedVolume != null
+                    ? `${inspectedQuote.lastTradedVolume} (${inspectedQuote.volumeSemantics})`
+                    : inspectedQuote?.volumeSemantics ?? 'UNAVAILABLE'}
                 </div>
               </div>
             </div>

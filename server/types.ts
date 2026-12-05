@@ -330,6 +330,10 @@ export interface RiskPreflightResult {
   executablePrice: number;
   estimatedNotional: number;
   estimatedMargin: number;
+  brokerEstimatedMargin?: number;
+  brokerLeverageMax?: number;
+  policyLeverageCap?: number;
+  effectiveLeverage?: number;
   estimatedSpreadCost: number;
   worstCaseRiskCash: number;
   worstCaseRiskPct: number;
@@ -394,6 +398,64 @@ export interface Position {
   realizedPnl?: number;
 }
 
+export type MarketRegime =
+  | 'TRENDING_UP'
+  | 'TRENDING_DOWN'
+  | 'RANGE_BOUND'
+  | 'HIGH_VOLATILITY'
+  | 'LOW_VOLATILITY'
+  | 'BREAKOUT'
+  | 'TRANSITIONAL_UNCERTAIN'
+  | 'EVENT_DRIVEN';
+
+export type StrategyCategory =
+  | 'TREND_BREAKOUT'
+  | 'MEAN_REVERSION'
+  | 'VOLATILITY_COMPRESSION'
+  | 'MOMENTUM_ADAPTIVE'
+  | 'AI_ALPHA_PREDICTOR'
+  | 'SCALPING_IMBALANCE'
+  | 'BREAKOUT_MOMENTUM'
+  | 'REVERSAL_HUNTER'
+  | 'GRID_BOUNDED'
+  | 'ARBITRAGE_GATED';
+
+export interface StrategyParameterBound {
+  min: number;
+  max: number;
+  step: number;
+  label: string;
+  description: string;
+}
+
+export interface StrategyCertificationGate {
+  gate: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface StrategyCertificationRecord {
+  certified: boolean;
+  certifiedAt: string;
+  instrumentEpic: string;
+  resolution: CandleResolution;
+  backtestId: string;
+  score: number;
+  gates: StrategyCertificationGate[];
+  summary: string;
+}
+
+export interface StrategyHealthRecord {
+  strategyId: string;
+  rollingWinRatePct: number;
+  rollingExpectancyR: number;
+  consecutiveLosses: number;
+  driftStatus: 'NOMINAL' | 'WARNING' | 'THROTTLED' | 'PAUSED';
+  note: string;
+  updatedAt: string;
+}
+
 export interface StrategyCompatibilityManifest {
   providers: ['CAPITAL_COM'];
   environments: BrokerEnvironment[];
@@ -411,19 +473,20 @@ export interface StrategyDefinition {
   strategyId: string;
   name: string;
   version: string;
-  category:
-    | 'TREND_BREAKOUT'
-    | 'MEAN_REVERSION'
-    | 'VOLATILITY_COMPRESSION'
-    | 'MOMENTUM_ADAPTIVE';
+  category: StrategyCategory;
   hypothesis: string;
   status: 'VALIDATED_DEMO' | 'RESEARCH' | 'ARCHIVED';
   armedEnvironments: BrokerEnvironment[];
   autoExecute?: boolean;
   assignedEpics: string[];
   resolution: CandleResolution;
+  supportedRegimes?: MarketRegime[];
+  requiresMultiVenue?: boolean;
   compatibility: StrategyCompatibilityManifest;
   parameters: Record<string, number | string | boolean>;
+  defaultParameters?: Record<string, number | string | boolean>;
+  parameterBounds?: Record<string, StrategyParameterBound>;
+  certification?: StrategyCertificationRecord | null;
   lastSignalAt: string | null;
   totalSignalsToday: number;
 }
@@ -469,7 +532,37 @@ export interface BacktestTrade {
   financingCost: number;
   netPnl: number;
   rMultiple: number;
+  barsHeld?: number;
+  regime?: MarketRegime;
   split: 'IN_SAMPLE' | 'OUT_OF_SAMPLE';
+}
+
+export interface WalkForwardWindowMetric {
+  windowIndex: number;
+  splitLabel: string;
+  bars: number;
+  trades: number;
+  netReturnPct: number;
+  profitFactor: number;
+  maxDrawdownPct: number;
+}
+
+export interface MonteCarloSummary {
+  runs: number;
+  p5ReturnPct: number;
+  medianReturnPct: number;
+  p95ReturnPct: number;
+  p95MaxDrawdownPct: number;
+  ruinProbabilityPct: number;
+  profitableProbabilityPct: number;
+}
+
+export interface RegimePerformanceSlice {
+  regime: MarketRegime;
+  trades: number;
+  winRatePct: number;
+  netPnl: number;
+  expectancyR: number;
 }
 
 export interface BacktestResult {
@@ -485,17 +578,98 @@ export interface BacktestResult {
   initialCapital: number;
   finalCapital: number;
   netReturnPct: number;
+  inSampleReturnPct: number;
+  outOfSampleReturnPct: number;
   profitFactor: number;
   winRatePct: number;
   maxDrawdownPct: number;
   sharpeRatio: number;
+  sortinoRatio: number;
+  expectancyCash: number;
+  expectancyR: number;
+  avgWinCash: number;
+  avgLossCash: number;
+  maxConsecutiveLosses: number;
+  avgTradeDurationBars: number;
+  exposurePct: number;
+  turnoverNotional: number;
+  riskOfRuinPct: number;
   totalTrades: number;
   totalSpreadCost: number;
   totalSlippageCost: number;
   totalFinancingCost: number;
+  walkForwardWindows: WalkForwardWindowMetric[];
+  monteCarlo: MonteCarloSummary;
+  regimeBreakdown: RegimePerformanceSlice[];
+  certification?: StrategyCertificationRecord;
   equityCurve: { timestamp: string; equity: number; split: 'IN_SAMPLE' | 'OUT_OF_SAMPLE' }[];
   trades: BacktestTrade[];
   runAt: string;
+}
+
+export type AtieAgentName =
+  | 'MarketAnalysis'
+  | 'QuantResearch'
+  | 'StrategyEvaluation'
+  | 'TradingDecisionSupport'
+  | 'PortfolioAnalysis'
+  | 'RiskAnalysis'
+  | 'ExecutionAnalysis'
+  | 'ModelMonitoring'
+  | 'CriticalReview';
+
+export interface AtieAgentReport {
+  agent: AtieAgentName;
+  status: 'READY' | 'CAUTION' | 'VETO' | 'DEGRADED';
+  confidencePct: number;
+  headline: string;
+  findings: string[];
+  dataSources: string[];
+}
+
+export interface AtieOpportunityCheck {
+  step: number;
+  name: string;
+  status: 'PASS' | 'WARN' | 'FAIL';
+  detail: string;
+}
+
+export interface AtieAnalysisSnapshot {
+  analysisId: string;
+  generatedAt: string;
+  environment: BrokerEnvironment;
+  epic: string;
+  instrumentId: string;
+  resolution: CandleResolution;
+  regime: MarketRegime;
+  regimeConfidencePct: number;
+  regimeRationale: string;
+  uncertaintyNotes: string[];
+  multiTimeframeSummary: {
+    primaryBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+    higherTfTrend: 'UP' | 'DOWN' | 'FLAT' | 'UNAVAILABLE';
+    atrPct: number;
+    rsi: number;
+    spreadToAtrPct: number;
+    adxProxy: number;
+  };
+  verdict: 'ACTIONABLE_PROPOSAL' | 'NO_TRADE_WAIT';
+  verdictReason: string;
+  proposal: {
+    direction: OrderDirection;
+    orderType: OrderType;
+    entryPrice: number;
+    stopLoss: number;
+    takeProfit: number;
+    rewardRiskRatio: number;
+    expectedValueNetCostR: number;
+    suggestedSize: number;
+    invalidationConditions: string[];
+  } | null;
+  twelvePointChecklist: AtieOpportunityCheck[];
+  agentReports: AtieAgentReport[];
+  strategyHealth: StrategyHealthRecord[];
+  dataProvenance: string[];
 }
 
 export interface EconomicEvent {
@@ -626,6 +800,7 @@ export interface WorkstationSnapshot {
   quotes: Record<string, MarketQuote>;
   strategies: StrategyDefinition[];
   strategyEligibilities: StrategyEligibilityResult[];
+  strategyHealth?: StrategyHealthRecord[];
   signals: SignalItem[];
   orders: OrderCommand[];
   positions: Position[];

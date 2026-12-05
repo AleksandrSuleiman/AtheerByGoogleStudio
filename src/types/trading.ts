@@ -1,5 +1,9 @@
 export type {
   AssetClass,
+  AtieAgentName,
+  AtieAgentReport,
+  AtieAnalysisSnapshot,
+  AtieOpportunityCheck,
   AudioAlertConfig,
   AuditEvent,
   BacktestResult,
@@ -24,7 +28,9 @@ export type {
   InstrumentSpec,
   LeverageMarginConfig,
   MarketQuote,
+  MarketRegime,
   MarketStatus,
+  MonteCarloSummary,
   NotificationItem,
   OrderCommand,
   OrderDirection,
@@ -32,19 +38,26 @@ export type {
   OrderType,
   Position,
   PositionSizingConfig,
+  RegimePerformanceSlice,
   RiskCheckItem,
   RiskPolicyConfig,
   RiskPreflightRequest,
   RiskPreflightResult,
   ServiceHealthItem,
   SignalItem,
+  StrategyCategory,
+  StrategyCertificationGate,
+  StrategyCertificationRecord,
   StrategyCompatibilityManifest,
   StrategyDefinition,
   StrategyEligibilityResult,
+  StrategyHealthRecord,
+  StrategyParameterBound,
   TradingDefaultsConfig,
   UserPreferencesConfig,
   VaultCredentialStatus,
   VolumeSemantics,
+  WalkForwardWindowMetric,
   WorkspaceLayout,
   WorkspaceWidgetConfig,
   WorkstationSnapshot,
@@ -61,6 +74,7 @@ export type ScreenId =
   | 'orders_execution'
   | 'positions'
   | 'portfolio'
+  | 'ai_intelligence'
   | 'strategies'
   | 'strategy_research'
   | 'signals_center'
@@ -118,6 +132,7 @@ export const NAV_ITEMS: NavItemDef[] = [
   { id: 'positions', label: 'Positions', specRef: 'ATP-UI-009', group: 'TRADING', keywords: ['open', 'pnl', 'close'] },
   { id: 'portfolio', label: 'Portfolio & Capital', specRef: 'ATP-UI-010', group: 'TRADING', keywords: ['margin', 'balance', 'accounts'] },
 
+  { id: 'ai_intelligence', label: 'Atheer AI (ATIE)', specRef: 'ATP-AI-001', group: 'INTELLIGENCE', keywords: ['ai', 'regime', 'agents', 'atie', 'gemini'] },
   { id: 'strategies', label: 'Strategies', specRef: 'ATP-UI-011', group: 'INTELLIGENCE', keywords: ['algo', 'compatibility', 'arm'] },
   { id: 'strategy_research', label: 'Research & Backtest', specRef: 'ATP-UI-012', group: 'INTELLIGENCE', keywords: ['walk-forward', 'quant'] },
   { id: 'signals_center', label: 'Signals Center', specRef: 'ATP-MOD-012', group: 'INTELLIGENCE', keywords: ['signals', 'triggers'] },

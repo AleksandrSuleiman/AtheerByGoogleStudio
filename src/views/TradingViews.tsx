@@ -13,7 +13,7 @@ export function OrderEntryView() {
   const { snapshot, selectedEpic, setSelectedEpic, runAction, setScreen, notify } = useTrading();
   const [direction, setDirection] = useState<OrderDirection>('BUY');
   const [orderType, setOrderType] = useState<OrderType>('MARKET');
-  const [size, setSize] = useState<string>('0.5');
+  const [size, setSize] = useState<string>(String(snapshot?.tradingDefaults?.defaultQuantity ?? 0.1));
   const [limitPrice, setLimitPrice] = useState<string>('');
   const [stopLoss, setStopLoss] = useState<string>('');
   const [takeProfit, setTakeProfit] = useState<string>('');
@@ -301,10 +301,16 @@ export function OrderEntryView() {
             ) : (
               <div>
                 <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                  Quote Provenance
+                  Quote Provenance & Volume
                 </label>
                 <div className="px-3 py-2 text-xs font-mono rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
-                  {quote?.source} · Spread {quote?.spread ?? '—'}
+                  {quote?.source} · Spread {quote?.spread ?? '—'} · Vol{' '}
+                  {quote?.lastTradedVolume != null
+                    ? `${quote.lastTradedVolume} (${quote.volumeSemantics})`
+                    : quote?.volumeSemantics ?? 'UNAVAILABLE'}
+                  {quote?.bidQty != null || quote?.askQty != null
+                    ? ` · B/A Qty ${quote?.bidQty ?? '—'}/${quote?.askQty ?? '—'}`
+                    : ''}
                 </div>
               </div>
             )}
@@ -407,14 +413,30 @@ export function OrderEntryView() {
                   <div className="font-semibold mt-0.5">{preflight.executablePrice}</div>
                 </div>
                 <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
-                  <div className="text-[11px] text-[var(--text-muted)]">Estimated Margin</div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    Policy Margin {preflight.brokerEstimatedMargin !== undefined ? `(Broker $${preflight.brokerEstimatedMargin.toFixed(2)})` : ''}
+                  </div>
                   <div className="font-semibold mt-0.5">${preflight.estimatedMargin.toFixed(2)}</div>
+                </div>
+                <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  <div className="text-[11px] text-[var(--text-muted)]">Effective / Broker Max Lev</div>
+                  <div className="font-semibold mt-0.5 text-[var(--accent-teal)]">
+                    {preflight.effectiveLeverage ?? '—'}x / {preflight.brokerLeverageMax ?? inst.spec.leverageMax}x
+                  </div>
+                </div>
+                <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  <div className="text-[11px] text-[var(--text-muted)]">Estimated Notional</div>
+                  <div className="font-semibold mt-0.5">${preflight.estimatedNotional.toFixed(2)}</div>
                 </div>
                 <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
                   <div className="text-[11px] text-[var(--text-muted)]">Worst-Case Risk</div>
                   <div className="font-semibold mt-0.5">
                     ${preflight.worstCaseRiskCash.toFixed(2)} ({preflight.worstCaseRiskPct}%)
                   </div>
+                </div>
+                <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  <div className="text-[11px] text-[var(--text-muted)]">Est. Spread Cost</div>
+                  <div className="font-semibold mt-0.5">${preflight.estimatedSpreadCost.toFixed(2)}</div>
                 </div>
               </div>
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, RotateCcw, Volume2 } from 'lucide-react';
+import { Copy, RefreshCw, RotateCcw, Volume2 } from 'lucide-react';
 import { useTrading } from '../context/TradingContext.tsx';
 import { api, playAudioCue } from '../services/apiClient.ts';
 import type { BrokerEnvironment, ScreenId } from '../types/trading.ts';
@@ -376,7 +376,7 @@ export function TradingAutomationSettingsView() {
   const cap = snapshot?.capitalAllocation;
   const lev = snapshot?.leverageMargin;
 
-  const [defaultQty, setDefaultQty] = useState(String(td?.defaultQuantity ?? 0.5));
+  const [defaultQty, setDefaultQty] = useState(String(td?.defaultQuantity ?? 0.1));
   const [slippageBps, setSlippageBps] = useState(String(td?.slippageToleranceBps ?? 15));
   const [smaPeriod, setSmaPeriod] = useState(String(ind?.smaPeriod ?? 20));
   const [emaFast, setEmaFast] = useState(String(ind?.emaFast ?? 20));
@@ -395,6 +395,9 @@ export function TradingAutomationSettingsView() {
   const [autoReduceMarginBufferPct, setAutoReduceMarginBufferPct] = useState(
     String(lev?.autoReduceMarginBufferPct ?? 140)
   );
+  const [respectBrokerMaxLeverage, setRespectBrokerMaxLeverage] = useState(
+    lev?.respectBrokerMaxLeverage ?? true
+  );
 
   useEffect(() => {
     if (!td || !ind || !cap || !lev) return;
@@ -411,6 +414,7 @@ export function TradingAutomationSettingsView() {
     setPreferredLeverageCap(String(lev.preferredLeverageCap));
     setMarginCallWarningPct(String(lev.marginCallWarningPct));
     setAutoReduceMarginBufferPct(String(lev.autoReduceMarginBufferPct));
+    setRespectBrokerMaxLeverage(lev.respectBrokerMaxLeverage ?? true);
   }, [td, ind, cap, lev]);
 
   if (!snapshot || !td || !ind || !cap || !lev) return null;
@@ -561,12 +565,32 @@ export function TradingAutomationSettingsView() {
           </div>
 
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-5 space-y-4 text-xs">
-            <h2 className="font-display text-sm font-semibold">Leverage & Margin Guardrails</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-sm font-semibold">Leverage & Margin Guardrails</h2>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Effective Leverage = min(Broker Max Leverage, Preferred Leverage Cap) — enforced in Central Risk Preflight.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  runAction(() => api.syncBrokerLeverage(), 'Synced Capital.com broker leverage & margin rules')
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--accent-teal)] text-[var(--accent-teal)] font-semibold"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Sync Broker Specs
+              </button>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-[var(--text-secondary)] mb-1">Preferred Leverage Cap (x)</label>
                 <input
                   type="number"
+                  min={1}
+                  max={500}
+                  step="1"
                   value={preferredLeverageCap}
                   onChange={(e) => setPreferredLeverageCap(e.target.value)}
                   className="w-full px-3 py-2 font-mono rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]"
@@ -576,6 +600,9 @@ export function TradingAutomationSettingsView() {
                 <label className="block text-[var(--text-secondary)] mb-1">Margin Warning Threshold %</label>
                 <input
                   type="number"
+                  min={50}
+                  max={500}
+                  step="1"
                   value={marginCallWarningPct}
                   onChange={(e) => setMarginCallWarningPct(e.target.value)}
                   className="w-full px-3 py-2 font-mono rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]"
@@ -585,12 +612,68 @@ export function TradingAutomationSettingsView() {
                 <label className="block text-[var(--text-secondary)] mb-1">Auto-Reduce Margin Buffer %</label>
                 <input
                   type="number"
+                  min={50}
+                  max={500}
+                  step="1"
                   value={autoReduceMarginBufferPct}
                   onChange={(e) => setAutoReduceMarginBufferPct(e.target.value)}
                   className="w-full px-3 py-2 font-mono rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]"
                 />
               </div>
             </div>
+
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={respectBrokerMaxLeverage}
+                onChange={(e) => setRespectBrokerMaxLeverage(e.target.checked)}
+              />
+              <span>Respect Capital.com Instrument Max Leverage (never exceed broker regulatory cap)</span>
+            </label>
+
+            {snapshot.instruments.length > 0 && (
+              <div className="border border-[var(--border-subtle)] rounded overflow-hidden">
+                <div className="px-3 py-2 bg-[var(--bg-surface-elevated)] border-b border-[var(--border-subtle)] font-semibold text-[11px]">
+                  Live Broker Max vs Effective Leverage Preview (Cap = {Number(preferredLeverageCap) || lev.preferredLeverageCap}x)
+                </div>
+                <table className="w-full text-[11px] font-mono tabular-nums">
+                  <thead>
+                    <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] text-left">
+                      <th className="py-1.5 px-3 font-medium">Epic</th>
+                      <th className="py-1.5 px-3 font-medium text-right">Broker Max</th>
+                      <th className="py-1.5 px-3 font-medium text-right">Broker Margin</th>
+                      <th className="py-1.5 px-3 font-medium text-right">Policy Cap</th>
+                      <th className="py-1.5 px-3 font-medium text-right">Effective Lev</th>
+                      <th className="py-1.5 px-3 font-medium text-right">Effective Margin</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {['EURUSD', 'GOLD', 'US500', 'OIL_CRUDE', 'AAPL', 'BTCUSD']
+                      .map((ep) => snapshot.instruments.find((i) => i.brokerEpic === ep))
+                      .filter((i): i is NonNullable<typeof i> => Boolean(i))
+                      .map((inst) => {
+                        const capVal = Math.max(1, Number(preferredLeverageCap) || lev.preferredLeverageCap);
+                        const bMax = Math.max(1, inst.spec.leverageMax);
+                        const eff = respectBrokerMaxLeverage ? Math.min(bMax, capVal) : capVal;
+                        const effMarginPct = Math.max(inst.spec.marginFactorPct, 100 / eff);
+                        return (
+                          <tr key={inst.instrumentId} className="border-b border-[var(--border-subtle)]/40">
+                            <td className="py-1.5 px-3 font-semibold">{inst.brokerEpic}</td>
+                            <td className="py-1.5 px-3 text-right">{bMax}x</td>
+                            <td className="py-1.5 px-3 text-right">{inst.spec.marginFactorPct.toFixed(2)}%</td>
+                            <td className="py-1.5 px-3 text-right">{capVal}x</td>
+                            <td className="py-1.5 px-3 text-right text-[var(--accent-teal)] font-bold">
+                              {eff.toFixed(2)}x
+                            </td>
+                            <td className="py-1.5 px-3 text-right">{effMarginPct.toFixed(2)}%</td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={() =>
@@ -602,6 +685,7 @@ export function TradingAutomationSettingsView() {
                         preferredLeverageCap: Number(preferredLeverageCap),
                         marginCallWarningPct: Number(marginCallWarningPct),
                         autoReduceMarginBufferPct: Number(autoReduceMarginBufferPct),
+                        respectBrokerMaxLeverage,
                       },
                       summary: 'Updated leverage and margin thresholds',
                     }),

@@ -606,11 +606,26 @@ export class RiskAndOmsEngine {
       }
     }
 
-    // 7. Financial calculations: notional, margin, worst-case risk, recommended size
+    // 7. Financial calculations: notional, policy/broker leverage cap, margin, worst-case risk, recommended size
     const contractSize = inst?.spec.contractSize ?? 1;
-    const marginFactor = (inst?.spec.marginFactorPct ?? 5) / 100;
+    const brokerMarginPct = Math.max(0.01, inst?.spec.marginFactorPct ?? 5);
+    const brokerLeverageMax =
+      inst?.spec.leverageMax && inst.spec.leverageMax > 0
+        ? inst.spec.leverageMax
+        : Number((100 / brokerMarginPct).toFixed(2));
+    const leverageCfg = state.leverageMargin;
+    const policyLeverageCap = Math.max(1, Number(leverageCfg?.preferredLeverageCap || 10));
+    const respectBrokerMax = leverageCfg?.respectBrokerMaxLeverage !== false;
+    const effectiveLeverage = respectBrokerMax
+      ? Number(Math.min(policyLeverageCap, brokerLeverageMax).toFixed(2))
+      : Number(policyLeverageCap.toFixed(2));
+    const policyMarginFactor = 1 / Math.max(1, effectiveLeverage);
+    const brokerMarginFactor = brokerMarginPct / 100;
+    const effectiveMarginFactor = Math.max(brokerMarginFactor, policyMarginFactor);
+
     const estimatedNotional = executablePrice * size * contractSize;
-    const estimatedMargin = estimatedNotional * marginFactor;
+    const brokerEstimatedMargin = estimatedNotional * brokerMarginFactor;
+    const estimatedMargin = estimatedNotional * effectiveMarginFactor;
     const estimatedSpreadCost = (quote?.spread ?? 0) * size * contractSize;
     // For MARKET orders, executablePrice is already on the entry side (ask for BUY, bid for SELL),
     // so stopDistance = |executablePrice - stopLoss| already embeds the entry-to-exit spread.
@@ -624,6 +639,32 @@ export class RiskAndOmsEngine {
         : estimatedMargin;
     const equity = account && account.equity > 0 ? account.equity : 0;
     const worstCaseRiskPct = equity > 0 ? (worstCaseRiskCash / equity) * 100 : 100;
+
+    if (inst) {
+      const effectiveUsedMarginPct = Number((effectiveMarginFactor * 100).toFixed(2));
+      if (policyLeverageCap < brokerLeverageMax) {
+        checks.push({
+          code: 'LEVERAGE_CAP_CHECK',
+          label: 'Leverage Cap Policy',
+          status: 'PASS',
+          detail: `Policy cap ${policyLeverageCap}x tightens broker max ${brokerLeverageMax}x -> ${effectiveUsedMarginPct}% margin ($${estimatedMargin.toFixed(2)} vs broker $${brokerEstimatedMargin.toFixed(2)})`,
+        });
+      } else if (!respectBrokerMax && policyLeverageCap > brokerLeverageMax) {
+        checks.push({
+          code: 'LEVERAGE_CAP_CHECK',
+          label: 'Leverage Cap Policy',
+          status: 'WARN',
+          detail: `Preferred ${policyLeverageCap}x exceeds Capital.com max ${brokerLeverageMax}x; broker margin floor ${brokerMarginPct}% ($${brokerEstimatedMargin.toFixed(2)}) enforced`,
+        });
+      } else {
+        checks.push({
+          code: 'LEVERAGE_CAP_CHECK',
+          label: 'Leverage Cap Policy',
+          status: 'PASS',
+          detail: `Effective ${Math.min(policyLeverageCap, brokerLeverageMax)}x (Broker max ${brokerLeverageMax}x · Margin ${effectiveUsedMarginPct}%)`,
+        });
+      }
+    }
 
     let recommendedSize = size;
     if (inst && stopDistance > 0 && account && account.equity > 0) {
@@ -790,6 +831,10 @@ export class RiskAndOmsEngine {
       ),
       estimatedNotional: Number(estimatedNotional.toFixed(2)),
       estimatedMargin: Number(estimatedMargin.toFixed(2)),
+      brokerEstimatedMargin: Number(brokerEstimatedMargin.toFixed(2)),
+      brokerLeverageMax: Number(brokerLeverageMax.toFixed(2)),
+      policyLeverageCap,
+      effectiveLeverage: Number(Math.min(effectiveLeverage, brokerLeverageMax).toFixed(2)),
       estimatedSpreadCost: Number(estimatedSpreadCost.toFixed(2)),
       worstCaseRiskCash: Number(worstCaseRiskCash.toFixed(2)),
       worstCaseRiskPct: Number(worstCaseRiskPct.toFixed(2)),

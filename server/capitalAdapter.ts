@@ -258,6 +258,32 @@ function mapCapitalAssetClass(
   };
 }
 
+function defaultLeverageForAssetClass(assetClass: AssetClass, epic: string): {
+  leverageMax: number;
+  marginFactorPct: number;
+} {
+  const upperEpic = epic.toUpperCase();
+  switch (assetClass) {
+    case 'CRYPTO':
+      return { leverageMax: 2, marginFactorPct: 50 };
+    case 'EQUITY':
+    case 'ETF':
+      return { leverageMax: 5, marginFactorPct: 20 };
+    case 'BOND':
+    case 'INTEREST_RATE':
+      return { leverageMax: 5, marginFactorPct: 20 };
+    case 'CURRENCY':
+      return { leverageMax: 30, marginFactorPct: 3.3333 };
+    case 'COMMODITY':
+      if (upperEpic.includes('OIL') || upperEpic.includes('GAS') || upperEpic.includes('SILVER')) {
+        return { leverageMax: 10, marginFactorPct: 10 };
+      }
+      return { leverageMax: 20, marginFactorPct: 5 };
+    case 'INDEX':
+      return { leverageMax: 20, marginFactorPct: 5 };
+  }
+}
+
 function mapCapitalMarketStatus(raw: string | undefined): MarketStatus {
   const upper = (raw ?? '').toUpperCase();
   if (upper === 'TRADEABLE') return 'TRADEABLE';
@@ -557,31 +583,34 @@ export class CapitalComAdapter {
           ? `Live-verified on Capital.com ${environment}`
           : `Broker market status: ${status}`,
       inWatchlist: preserveWatchlist,
-      spec: {
-        specVersion: `cap-${environment.toLowerCase()}-${m.epic}`,
-        tickSize,
-        lotSize: m.lotSize ?? 1,
-        contractSize: 1,
-        minDealSize: 0.01,
-        maxDealSize: 1000,
-        sizeIncrement: 0.01,
-        minStopDistancePct: 0.05,
-        leverageMax: 20,
-        marginFactorPct: 5,
-        supportsMarket: true,
-        supportsLimit: true,
-        supportsStop: true,
-        supportsStopLoss: true,
-        supportsTakeProfit: true,
-        supportsPartialClose: true,
-        supportsGuaranteedStop: false,
-        sessionHours: 'Broker Verified Schedule',
-        timezone: 'UTC',
-        overnightFeeLongPct: 0,
-        overnightFeeShortPct: 0,
-        commissionPerLot: 0,
-        verifiedAt: nowIso,
-      },
+      spec: (() => {
+        const lev = defaultLeverageForAssetClass(mapped.assetClass, m.epic);
+        return {
+          specVersion: `cap-${environment.toLowerCase()}-${m.epic}`,
+          tickSize,
+          lotSize: m.lotSize ?? 1,
+          contractSize: 1,
+          minDealSize: 0.01,
+          maxDealSize: 1000,
+          sizeIncrement: 0.01,
+          minStopDistancePct: 0.05,
+          leverageMax: lev.leverageMax,
+          marginFactorPct: lev.marginFactorPct,
+          supportsMarket: true,
+          supportsLimit: true,
+          supportsStop: true,
+          supportsStopLoss: true,
+          supportsTakeProfit: true,
+          supportsPartialClose: true,
+          supportsGuaranteedStop: false,
+          sessionHours: 'Broker Verified Schedule',
+          timezone: 'UTC',
+          overnightFeeLongPct: 0,
+          overnightFeeShortPct: 0,
+          commissionPerLot: 0,
+          verifiedAt: nowIso,
+        };
+      })(),
     };
 
     const quote: MarketQuote | null =
@@ -860,14 +889,22 @@ export class CapitalComAdapter {
     const source = environment === 'LIVE' ? 'CAPITAL_LIVE' : 'CAPITAL_DEMO';
     const instrumentId = `cap-${epic.toLowerCase()}`;
 
-    const marginFactorPct =
-      typeof instRaw?.marginFactor === 'number' && instRaw.marginFactor > 0
-        ? instRaw.marginFactorUnit === 'PERCENTAGE'
-          ? instRaw.marginFactor
-          : instRaw.marginFactor
-        : 5;
+    const fallbackLev = defaultLeverageForAssetClass(mapped.assetClass, epic);
+    let marginFactorPct = fallbackLev.marginFactorPct;
+    if (typeof instRaw?.marginFactor === 'number' && instRaw.marginFactor > 0) {
+      const unit = (instRaw.marginFactorUnit ?? '').toUpperCase();
+      if (unit === 'PERCENTAGE') {
+        marginFactorPct = Number(instRaw.marginFactor.toFixed(4));
+      } else if (instRaw.marginFactor <= 1) {
+        marginFactorPct = Number((instRaw.marginFactor * 100).toFixed(4));
+      } else {
+        marginFactorPct = Number(instRaw.marginFactor.toFixed(4));
+      }
+    }
     const leverageMax =
-      marginFactorPct > 0 ? Math.max(1, Math.round(100 / marginFactorPct)) : 20;
+      marginFactorPct > 0
+        ? Math.max(1, Number((100 / marginFactorPct).toFixed(2)))
+        : fallbackLev.leverageMax;
 
     const minDealSize = rules?.minDealSize?.value ?? 0.01;
     const maxDealSize = rules?.maxDealSize?.value ?? 1000;

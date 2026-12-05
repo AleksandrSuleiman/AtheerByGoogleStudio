@@ -1,14 +1,17 @@
-import React, { useState } from 'react';
-import { Play, ShieldAlert, Zap } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Brain, Play, Plus, RotateCcw, ShieldAlert, X, Zap } from 'lucide-react';
 import { InfoTip, Tooltip } from '../components/Tooltip.tsx';
 import { useTrading } from '../context/TradingContext.tsx';
 import { api } from '../services/apiClient.ts';
 import type { BacktestResult, CandleResolution } from '../types/trading.ts';
 
 export function StrategiesView() {
-  const { snapshot, runAction, setScreen } = useTrading();
+  const { snapshot, runAction, setScreen, setSelectedEpic } = useTrading();
   const [selectedId, setSelectedId] = useState('ATP-STRAT-BTC-MOMENTUM');
   const [paramDraft, setParamDraft] = useState<Record<string, string>>({});
+  const [epicsDraft, setEpicsDraft] = useState<string[] | null>(null);
+  const [resDraft, setResDraft] = useState<CandleResolution | null>(null);
+  const [addEpicInput, setAddEpicInput] = useState('');
 
   if (!snapshot) return null;
 
@@ -19,20 +22,60 @@ export function StrategiesView() {
     (e) => e.strategyId === strat.strategyId
   );
   const isArmed = strat.armedEnvironments.includes(env);
+  const activeEpics = epicsDraft ?? strat.assignedEpics;
+  const activeResolution = resDraft ?? strat.resolution;
 
-  const saveParams = async () => {
+  const selectStrategy = (id: string) => {
+    setSelectedId(id);
+    setParamDraft({});
+    setEpicsDraft(null);
+    setResDraft(null);
+    setAddEpicInput('');
+  };
+
+  const addEpicToStrategy = (epic: string) => {
+    const clean = epic.trim().toUpperCase();
+    if (!clean) return;
+    if (!activeEpics.includes(clean)) {
+      setEpicsDraft([...activeEpics, clean]);
+    }
+    setAddEpicInput('');
+  };
+
+  const removeEpicFromStrategy = (epic: string) => {
+    if (activeEpics.length <= 1) return;
+    setEpicsDraft(activeEpics.filter((e) => e !== epic));
+  };
+
+  const saveConfig = async () => {
     const next: Record<string, number> = {};
     for (const [k, v] of Object.entries(strat.parameters)) {
       next[k] = paramDraft[k] !== undefined ? Number(paramDraft[k]) : Number(v);
     }
     const res = await runAction(
-      () => api.updateStrategyParams(strat.strategyId, next),
-      `Saved ${strat.strategyId} parameters`
+      () => api.updateStrategyParams(strat.strategyId, next, activeEpics, activeResolution),
+      `Saved ${strat.strategyId} configuration`
+    );
+    if (res) {
+      setParamDraft({});
+      setEpicsDraft(null);
+      setResDraft(null);
+    }
+  };
+
+  const resetDefaults = async () => {
+    const res = await runAction(
+      () => api.resetStrategyParams(strat.strategyId),
+      `Reset ${strat.strategyId} parameters to defaults`
     );
     if (res) {
       setParamDraft({});
     }
   };
+
+  const availableEpics = snapshot.instruments
+    .map((i) => i.brokerEpic)
+    .filter((epic) => !activeEpics.includes(epic));
 
   return (
     <div className="space-y-4">
@@ -40,31 +83,42 @@ export function StrategiesView() {
         <div>
           <h1 className="font-display text-xl font-bold">Strategy Catalog & Compatibility</h1>
           <p className="text-xs text-[var(--text-secondary)]">
-            Immutable strategy versions, instrument compatibility gates, and {env} runtime arming.
+            Owner-customizable strategy parameters, multi-asset epic assignment, certification gates, and {env} runtime arming.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setScreen('strategy_research')}
-          className="px-3.5 py-2 text-xs font-semibold rounded-md bg-[var(--accent-gold)] text-[var(--accent-gold-fg)]"
-        >
-          Open Backtest Lab
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (strat.assignedEpics[0]) setSelectedEpic(strat.assignedEpics[0]);
+              setScreen('ai_intelligence');
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md border border-[var(--accent-teal)] text-[var(--accent-teal)]"
+          >
+            <Brain className="w-3.5 h-3.5" />
+            Analyze with ATIE
+          </button>
+          <button
+            type="button"
+            onClick={() => setScreen('strategy_research')}
+            className="px-3.5 py-2 text-xs font-semibold rounded-md bg-[var(--accent-gold)] text-[var(--accent-gold-fg)]"
+          >
+            Open Backtest Lab
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        <div className="lg:col-span-5 space-y-3">
+        <div className="lg:col-span-5 space-y-2.5 max-h-[760px] overflow-y-auto pr-1">
           {snapshot.strategies.map((s) => {
             const active = s.strategyId === strat.strategyId;
             const armed = s.armedEnvironments.includes(env);
+            const cert = s.certification;
             return (
               <div
                 key={s.strategyId}
-                onClick={() => {
-                  setSelectedId(s.strategyId);
-                  setParamDraft({});
-                }}
-                className={`cursor-pointer p-4 rounded-lg border transition-colors ${
+                onClick={() => selectStrategy(s.strategyId)}
+                className={`cursor-pointer p-3.5 rounded-lg border transition-colors ${
                   active
                     ? 'bg-[var(--bg-surface-elevated)] border-[var(--accent-gold)]'
                     : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
@@ -87,10 +141,29 @@ export function StrategiesView() {
                     </span>
                   </div>
                 </div>
-                <div className="mt-1 text-xs font-mono text-[var(--accent-teal)]">
-                  {s.strategyId} · v{s.version} · {s.assignedEpics.join(', ')} · {s.resolution}
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                  <span className="text-[var(--accent-teal)]">{s.category}</span>
+                  <span className="text-[var(--text-muted)]">·</span>
+                  <span
+                    className={
+                      cert?.certified
+                        ? 'text-[var(--positive)] font-semibold'
+                        : cert
+                        ? 'text-[var(--warning)] font-semibold'
+                        : 'text-[var(--text-muted)]'
+                    }
+                  >
+                    {cert
+                      ? cert.certified
+                        ? `CERTIFIED ${cert.score}/100`
+                        : `CONDITIONAL ${cert.score}/100`
+                      : 'UNVERIFIED'}
+                  </span>
                 </div>
-                <p className="mt-2 text-xs text-[var(--text-secondary)] line-clamp-2">
+                <div className="mt-1 text-[11px] font-mono text-[var(--text-muted)] truncate">
+                  {s.assignedEpics.join(', ')} · {s.resolution}
+                </div>
+                <p className="mt-1.5 text-xs text-[var(--text-secondary)] line-clamp-2">
                   {s.hypothesis}
                 </p>
               </div>
@@ -110,8 +183,23 @@ export function StrategiesView() {
                 />
               </div>
               <div className="text-xs font-mono text-[var(--text-muted)]">
-                {strat.strategyId} · v{strat.version} · Assigned: {strat.assignedEpics.join(', ')}
+                {strat.strategyId} · v{strat.version} · {strat.category}
               </div>
+              {strat.supportedRegimes && strat.supportedRegimes.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                  <span className="text-[10px] font-mono text-[var(--text-muted)] mr-1">
+                    SUPPORTED REGIMES:
+                  </span>
+                  {strat.supportedRegimes.map((reg) => (
+                    <span
+                      key={reg}
+                      className="px-1.5 py-0.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)] font-mono text-[10px] text-[var(--accent-teal)]"
+                    >
+                      {reg}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Tooltip
@@ -121,13 +209,14 @@ export function StrategiesView() {
               >
                 <button
                   type="button"
+                  disabled={strat.requiresMultiVenue}
                   onClick={() =>
                     runAction(
                       () => api.toggleStrategyAutoExecute(strat.strategyId, !strat.autoExecute),
                       `${strat.autoExecute ? 'Disabled' : 'Enabled'} auto-execution for ${strat.strategyId}`
                     )
                   }
-                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md border ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md border disabled:opacity-40 ${
                     strat.autoExecute
                       ? 'border-[var(--accent-gold)] text-[var(--accent-gold)] bg-[var(--accent-gold)]/10'
                       : 'border-[var(--border-subtle)] text-[var(--text-secondary)] bg-[var(--bg-input)]'
@@ -145,13 +234,14 @@ export function StrategiesView() {
               >
                 <button
                   type="button"
+                  disabled={strat.requiresMultiVenue}
                   onClick={() =>
                     runAction(
                       () => api.toggleStrategy(strat.strategyId, env),
                       `${isArmed ? 'Disarmed' : 'Armed'} ${strat.strategyId} in ${env}`
                     )
                   }
-                  className={`px-3.5 py-2 text-xs font-semibold rounded-md border ${
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-md border disabled:opacity-40 ${
                     isArmed
                       ? 'border-[var(--negative)] text-[var(--negative)] bg-[var(--negative)]/10'
                       : 'border-[var(--positive)] text-[var(--positive)] bg-[var(--positive)]/10'
@@ -163,34 +253,141 @@ export function StrategiesView() {
             </div>
           </div>
 
+          {strat.requiresMultiVenue && (
+            <div className="p-3 rounded bg-[var(--warning)]/10 border border-[var(--warning)]/40 text-xs text-[var(--warning)]">
+              <strong>MULTI-VENUE INELIGIBLE GATE:</strong> Cross-Exchange Arbitrage is strictly gated INELIGIBLE on single-broker Capital.com execution because simultaneous external venue legs do not exist. It will never fabricate synthetic cross-venue fills.
+            </div>
+          )}
+
           <p className="text-xs text-[var(--text-secondary)]">{strat.hypothesis}</p>
 
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold">Strategy Parameters</span>
-              <button
-                type="button"
-                onClick={saveParams}
-                className="px-3 py-1 text-xs font-medium rounded bg-[var(--accent-gold)] text-[var(--accent-gold-fg)]"
+          {/* Owner Asset & Timeframe Customization */}
+          <div className="p-3.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold">Assigned Markets & Timeframe</span>
+              <select
+                value={activeResolution}
+                onChange={(e) => setResDraft(e.target.value as CandleResolution)}
+                className="px-2.5 py-1 text-xs font-mono rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
               >
-                Save Revision
-              </button>
+                <option value="MINUTE">1m</option>
+                <option value="MINUTE_5">5m</option>
+                <option value="MINUTE_15">15m</option>
+                <option value="HOUR">1h</option>
+                <option value="HOUR_4">4h</option>
+                <option value="DAY">1D</option>
+              </select>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {Object.entries(strat.parameters).map(([k, v]) => (
-                <div key={k}>
-                  <label className="block text-[11px] font-mono text-[var(--text-muted)] mb-1">
-                    {k}
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={paramDraft[k] ?? String(v)}
-                    onChange={(e) => setParamDraft((p) => ({ ...p, [k]: e.target.value }))}
-                    className="w-full px-2.5 py-1.5 text-xs font-mono rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]"
-                  />
-                </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {activeEpics.map((epic) => (
+                <span
+                  key={epic}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[11px]"
+                >
+                  {epic}
+                  {activeEpics.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => removeEpicFromStrategy(epic)}
+                      className="text-[var(--text-muted)] hover:text-[var(--negative)]"
+                      aria-label={`Remove ${epic}`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </span>
               ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {availableEpics.length > 0 && (
+                <select
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) addEpicToStrategy(e.target.value);
+                  }}
+                  className="px-2.5 py-1 text-xs font-mono rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                >
+                  <option value="">+ Add Capital.com Instrument...</option>
+                  {availableEpics.map((ep) => (
+                    <option key={ep} value={ep}>
+                      {ep}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <div className="flex items-center gap-1">
+                <input
+                  type="text"
+                  value={addEpicInput}
+                  onChange={(e) => setAddEpicInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') addEpicToStrategy(addEpicInput);
+                  }}
+                  placeholder="Custom epic (e.g. ETHUSD)"
+                  className="px-2.5 py-1 text-xs font-mono rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] w-44"
+                />
+                <button
+                  type="button"
+                  onClick={() => addEpicToStrategy(addEpicInput)}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-[var(--border-subtle)] hover:border-[var(--accent-teal)]"
+                >
+                  <Plus className="w-3 h-3" />
+                  Add
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <span className="text-xs font-semibold">Strategy Parameters (Bounds-Validated)</span>
+              <div className="flex items-center gap-2">
+                {strat.defaultParameters && (
+                  <button
+                    type="button"
+                    onClick={resetDefaults}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Reset Defaults
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={saveConfig}
+                  className="px-3 py-1 text-xs font-semibold rounded bg-[var(--accent-gold)] text-[var(--accent-gold-fg)]"
+                >
+                  Save Strategy Config
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {Object.entries(strat.parameters).map(([k, v]) => {
+                const bound = strat.parameterBounds?.[k];
+                return (
+                  <div key={k}>
+                    <label className="block text-[11px] font-mono text-[var(--text-secondary)] mb-1">
+                      {bound?.label ?? k}
+                    </label>
+                    <input
+                      type="number"
+                      min={bound?.min}
+                      max={bound?.max}
+                      step={bound?.step ?? 0.1}
+                      value={paramDraft[k] ?? String(v)}
+                      onChange={(e) => setParamDraft((p) => ({ ...p, [k]: e.target.value }))}
+                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]"
+                    />
+                    {bound && (
+                      <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                        [{bound.min}–{bound.max}] · {bound.description}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -198,7 +395,7 @@ export function StrategiesView() {
             <div className="text-xs font-semibold mb-2">
               Instrument Compatibility Evaluation ({env})
             </div>
-            <div className="max-h-56 overflow-y-auto border border-[var(--border-subtle)] rounded-md divide-y divide-[var(--border-subtle)]">
+            <div className="max-h-52 overflow-y-auto border border-[var(--border-subtle)] rounded-md divide-y divide-[var(--border-subtle)]">
               {eligibilities.length === 0 ? (
                 <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
                   Connect Capital.com API credentials in Vault to evaluate real instrument compatibility.
@@ -242,6 +439,14 @@ export function StrategyResearchView() {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<BacktestResult | null>(null);
 
+  useEffect(() => {
+    const strat = snapshot?.strategies.find((s) => s.strategyId === strategyId);
+    if (strat?.assignedEpics[0]) {
+      setEpic(strat.assignedEpics[0]);
+      setResolution(strat.resolution);
+    }
+  }, [strategyId, snapshot?.strategies]);
+
   if (!snapshot) return null;
 
   const activeEpic =
@@ -272,7 +477,6 @@ export function StrategyResearchView() {
     }
   };
 
-  // SVG Equity Curve geometry
   const curveSvg = () => {
     if (!result || result.equityCurve.length < 2) return null;
     const pts = result.equityCurve;
@@ -310,13 +514,15 @@ export function StrategyResearchView() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="font-display text-xl font-bold">Strategy Research & Walk-Forward Backtesting</h1>
+        <h1 className="font-display text-xl font-bold">
+          Strategy Research, ATV Validation & Walk-Forward Lab
+        </h1>
         <p className="text-xs text-[var(--text-secondary)]">
-          Historical walk-forward analysis on authentic Capital.com bars using completed-bar semantics, real Bid/Ask spreads, slippage, and overnight financing.
+          Zero look-ahead simulation on authentic Capital.com historical bars with Bid/Ask spreads, slippage, financing, Walk-Forward windows, 1,000-run Monte Carlo stress test, and 8-gate Certification.
         </p>
       </div>
 
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-end">
         <div className="lg:col-span-2">
           <label className="block text-xs text-[var(--text-secondary)] mb-1">Strategy</label>
           <select
@@ -359,12 +565,25 @@ export function StrategyResearchView() {
             onChange={(e) => setResolution(e.target.value as CandleResolution)}
             className="w-full px-3 py-2 text-xs font-mono rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]"
           >
+            <option value="MINUTE">1m</option>
             <option value="MINUTE_5">5m</option>
             <option value="MINUTE_15">15m</option>
             <option value="HOUR">1h</option>
             <option value="HOUR_4">4h</option>
             <option value="DAY">1D</option>
           </select>
+        </div>
+
+        <div>
+          <label className="block text-xs text-[var(--text-secondary)] mb-1">Capital ($)</label>
+          <input
+            type="number"
+            min="100"
+            step="1000"
+            value={capital}
+            onChange={(e) => setCapital(e.target.value)}
+            className="w-full px-3 py-2 text-xs font-mono rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]"
+          />
         </div>
 
         <div>
@@ -385,7 +604,7 @@ export function StrategyResearchView() {
           className="inline-flex items-center justify-center gap-1.5 py-2 px-4 text-xs font-semibold rounded-md bg-[var(--accent-gold)] text-[var(--accent-gold-fg)] disabled:opacity-40"
         >
           <Play className="w-3.5 h-3.5" />
-          {running ? 'Testing...' : 'Run Backtest'}
+          {running ? 'Testing...' : 'Run ATV'}
         </button>
       </div>
 
@@ -406,36 +625,203 @@ export function StrategyResearchView() {
 
       {!result ? (
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-10 text-center text-xs text-[var(--text-muted)]">
-          Select a strategy and synced Capital.com instrument above, then click Run Backtest to evaluate chronological in-sample / out-of-sample walk-forward metrics.
+          Select a strategy and synced Capital.com instrument above, then click Run ATV to compute Walk-Forward metrics, Monte Carlo drawdown distribution, Regime Breakdown, and 8-Gate Certification.
         </div>
       ) : (
         <div className="space-y-4">
+          {/* Expanded ATV KPI Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             {[
-              ['Final Capital (Hypothetical)', `$${result.finalCapital.toLocaleString()}`],
+              ['Final Equity', `$${result.finalCapital.toLocaleString()}`],
               ['Net Return', `${result.netReturnPct >= 0 ? '+' : ''}${result.netReturnPct}%`],
+              ['Sharpe / Sortino', `${result.sharpeRatio} / ${result.sortinoRatio}`],
               ['Profit Factor', String(result.profitFactor)],
-              ['Win Rate', `${result.winRatePct}% (${result.totalTrades})`],
+              ['Win Rate / Trades', `${result.winRatePct}% (${result.totalTrades})`],
               ['Max Drawdown', `${result.maxDrawdownPct}%`],
-              ['Total Tx Costs', `$${(result.totalSpreadCost + result.totalSlippageCost + result.totalFinancingCost).toFixed(2)}`],
+              ['Expectancy ($ / R)', `$${result.expectancyCash} / ${result.expectancyR}R`],
+              ['Avg Win / Loss', `$${result.avgWinCash} / -$${result.avgLossCash}`],
+              ['Max Consec Losses', String(result.maxConsecutiveLosses)],
+              ['Exposure / Avg Bars', `${result.exposurePct}% / ${result.avgTradeDurationBars}`],
+              ['Risk of Ruin', `${result.riskOfRuinPct}%`],
+              ['IS vs OOS Return', `${result.inSampleReturnPct}% / ${result.outOfSampleReturnPct}%`],
             ].map(([label, val]) => (
               <div key={label} className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3">
                 <div className="text-[11px] text-[var(--text-muted)]">{label}</div>
-                <div className="mt-1 font-mono text-base font-bold tabular-nums">{val}</div>
+                <div className="mt-1 font-mono text-sm font-bold tabular-nums">{val}</div>
               </div>
             ))}
           </div>
 
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4 space-y-2">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-display font-semibold">
                 Walk-Forward Equity Curve · {result.inSampleBars} In-Sample / {result.outOfSampleBars} Out-of-Sample Bars
               </span>
               <span className="font-mono text-[11px] text-[var(--accent-gold)]">
-                Gold line marks In-Sample → Out-of-Sample boundary
+                Tx Costs: ${(result.totalSpreadCost + result.totalSlippageCost + result.totalFinancingCost).toFixed(2)} · Turnover ${result.turnoverNotional.toLocaleString()}
               </span>
             </div>
             {curveSvg()}
+          </div>
+
+          {/* Monte Carlo + Certification Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="lg:col-span-5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4 space-y-3">
+              <div className="flex items-center justify-between pb-2 border-b border-[var(--border-subtle)]">
+                <h2 className="font-display text-sm font-semibold">
+                  Monte Carlo Stress Test ({result.monteCarlo.runs} Runs)
+                </h2>
+                <span className="font-mono text-[11px] text-[var(--accent-teal)]">
+                  Slippage-Stressed Resampling
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 text-xs font-mono tabular-nums">
+                <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  <div className="text-[10px] text-[var(--text-muted)]">P5 Tail Return</div>
+                  <div className="font-bold mt-0.5">{result.monteCarlo.p5ReturnPct}%</div>
+                </div>
+                <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  <div className="text-[10px] text-[var(--text-muted)]">Median / P95 Return</div>
+                  <div className="font-bold mt-0.5">
+                    {result.monteCarlo.medianReturnPct}% / {result.monteCarlo.p95ReturnPct}%
+                  </div>
+                </div>
+                <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  <div className="text-[10px] text-[var(--text-muted)]">P95 Max Drawdown</div>
+                  <div className="font-bold mt-0.5 text-[var(--warning)]">
+                    {result.monteCarlo.p95MaxDrawdownPct}%
+                  </div>
+                </div>
+                <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  <div className="text-[10px] text-[var(--text-muted)]">Profitable / Ruin Prob</div>
+                  <div className="font-bold mt-0.5">
+                    {result.monteCarlo.profitableProbabilityPct}% / {result.monteCarlo.ruinProbabilityPct}%
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {result.certification && (
+              <div className="lg:col-span-7 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4 space-y-3">
+                <div className="flex items-center justify-between pb-2 border-b border-[var(--border-subtle)]">
+                  <h2 className="font-display text-sm font-semibold">
+                    8-Gate Institutional Strategy Certification
+                  </h2>
+                  <span
+                    className={`font-mono text-xs font-bold ${
+                      result.certification.certified
+                        ? 'text-[var(--positive)]'
+                        : 'text-[var(--warning)]'
+                    }`}
+                  >
+                    {result.certification.certified ? 'CERTIFIED' : 'CONDITIONAL'} ·{' '}
+                    {result.certification.score}/100
+                  </span>
+                </div>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {result.certification.summary}
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  {result.certification.gates.map((g) => (
+                    <div
+                      key={g.gate}
+                      className="p-2 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)] flex items-start justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold truncate">{g.label}</div>
+                        <div className="text-[11px] text-[var(--text-muted)]">{g.detail}</div>
+                      </div>
+                      <span
+                        className={`font-mono text-[10px] font-bold shrink-0 ${
+                          g.passed ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
+                        }`}
+                      >
+                        {g.passed ? 'PASS' : 'FAIL'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Walk-Forward Windows & Regime Breakdown */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg overflow-hidden">
+              <div className="px-4 py-3 border-b border-[var(--border-subtle)] font-display text-sm font-semibold">
+                Walk-Forward Windows ({result.walkForwardWindows.length})
+              </div>
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-left">
+                    <th className="py-2 px-3 font-medium">Window</th>
+                    <th className="py-2 px-3 font-medium text-right">Trades</th>
+                    <th className="py-2 px-3 font-medium text-right">Return</th>
+                    <th className="py-2 px-3 font-medium text-right">PF</th>
+                    <th className="py-2 px-3 font-medium text-right">Max DD</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.walkForwardWindows.map((w) => (
+                    <tr key={w.windowIndex} className="border-b border-[var(--border-subtle)]/50 font-mono tabular-nums">
+                      <td className="py-2 px-3">{w.splitLabel}</td>
+                      <td className="py-2 px-3 text-right">{w.trades}</td>
+                      <td
+                        className={`py-2 px-3 text-right font-semibold ${
+                          w.netReturnPct >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
+                        }`}
+                      >
+                        {w.netReturnPct >= 0 ? '+' : ''}{w.netReturnPct}%
+                      </td>
+                      <td className="py-2 px-3 text-right">{w.profitFactor}</td>
+                      <td className="py-2 px-3 text-right">{w.maxDrawdownPct}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg overflow-hidden">
+              <div className="px-4 py-3 border-b border-[var(--border-subtle)] font-display text-sm font-semibold">
+                Regime Performance Breakdown ({result.regimeBreakdown.length})
+              </div>
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-left">
+                    <th className="py-2 px-3 font-medium">Market Regime</th>
+                    <th className="py-2 px-3 font-medium text-right">Trades</th>
+                    <th className="py-2 px-3 font-medium text-right">Win %</th>
+                    <th className="py-2 px-3 font-medium text-right">Exp (R)</th>
+                    <th className="py-2 px-3 font-medium text-right">Net P&L</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.regimeBreakdown.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-[var(--text-muted)]">
+                        No completed trades to attribute by regime.
+                      </td>
+                    </tr>
+                  ) : (
+                    result.regimeBreakdown.map((rb) => (
+                      <tr key={rb.regime} className="border-b border-[var(--border-subtle)]/50 font-mono tabular-nums">
+                        <td className="py-2 px-3 text-[var(--accent-teal)]">{rb.regime}</td>
+                        <td className="py-2 px-3 text-right">{rb.trades}</td>
+                        <td className="py-2 px-3 text-right">{rb.winRatePct}%</td>
+                        <td className="py-2 px-3 text-right">{rb.expectancyR}R</td>
+                        <td
+                          className={`py-2 px-3 text-right font-semibold ${
+                            rb.netPnl >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
+                          }`}
+                        >
+                          {rb.netPnl >= 0 ? '+' : ''}${rb.netPnl.toFixed(2)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg overflow-hidden">
@@ -446,19 +832,21 @@ export function StrategyResearchView() {
               <table className="w-full text-xs">
                 <thead>
                   <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-left">
-                    <th className="py-2 px-3 font-medium">Split</th>
+                    <th className="py-2 px-3 font-medium">Split / Regime</th>
                     <th className="py-2 px-3 font-medium">Side</th>
                     <th className="py-2 px-3 font-medium text-right">Size</th>
                     <th className="py-2 px-3 font-medium text-right">Entry</th>
                     <th className="py-2 px-3 font-medium text-right">Exit</th>
                     <th className="py-2 px-3 font-medium text-right">Costs</th>
-                    <th className="py-2 px-3 font-medium text-right">Net P&L</th>
+                    <th className="py-2 px-3 font-medium text-right">Net P&L (R)</th>
                   </tr>
                 </thead>
                 <tbody>
                   {result.trades.map((t, idx) => (
                     <tr key={idx} className="border-b border-[var(--border-subtle)]/50">
-                      <td className="py-2 px-3 font-mono text-[11px]">{t.split}</td>
+                      <td className="py-2 px-3 font-mono text-[11px]">
+                        {t.split} {t.regime ? `· ${t.regime}` : ''}
+                      </td>
                       <td className={`py-2 px-3 font-mono ${t.direction === 'BUY' ? 'text-[var(--positive)]' : 'text-[var(--negative)]'}`}>
                         {t.direction}
                       </td>
@@ -473,7 +861,7 @@ export function StrategyResearchView() {
                           t.netPnl >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
                         }`}
                       >
-                        {t.netPnl >= 0 ? '+' : ''}${t.netPnl.toFixed(2)}
+                        {t.netPnl >= 0 ? '+' : ''}${t.netPnl.toFixed(2)} ({t.rMultiple}R)
                       </td>
                     </tr>
                   ))}
