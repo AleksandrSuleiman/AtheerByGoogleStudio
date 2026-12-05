@@ -1,0 +1,929 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, RefreshCw, ShieldCheck } from 'lucide-react';
+import { InfoTip, Tooltip } from '../components/Tooltip.tsx';
+import { useTrading } from '../context/TradingContext.tsx';
+import { api } from '../services/apiClient.ts';
+import type {
+  OrderDirection,
+  OrderType,
+  RiskPreflightResult,
+} from '../types/trading.ts';
+
+export function OrderEntryView() {
+  const { snapshot, selectedEpic, setSelectedEpic, runAction, setScreen, notify } = useTrading();
+  const [direction, setDirection] = useState<OrderDirection>('BUY');
+  const [orderType, setOrderType] = useState<OrderType>('MARKET');
+  const [size, setSize] = useState<string>('0.5');
+  const [limitPrice, setLimitPrice] = useState<string>('');
+  const [stopLoss, setStopLoss] = useState<string>('');
+  const [takeProfit, setTakeProfit] = useState<string>('');
+  const [preflight, setPreflight] = useState<RiskPreflightResult | null>(null);
+  const [checking, setChecking] = useState(false);
+  const lastSyncedKeyRef = useRef<string>('');
+
+  const env = snapshot?.activeEnvironment ?? 'DEMO';
+  const account = snapshot?.accounts.find((a) => a.environment === env);
+  const inst = snapshot?.instruments.find((i) => i.brokerEpic === selectedEpic);
+  const quote = snapshot?.quotes[selectedEpic];
+
+  // Auto-populate safe Stop-Loss & Take-Profit suggestions when switching instrument or direction
+  useEffect(() => {
+    const targetKey = `${selectedEpic}:${direction}`;
+    if (!quote) {
+      if (lastSyncedKeyRef.current !== `${targetKey}:empty`) {
+        lastSyncedKeyRef.current = `${targetKey}:empty`;
+        setLimitPrice('');
+        setStopLoss('');
+        setTakeProfit('');
+        setPreflight(null);
+      }
+      return;
+    }
+    const populatedKey = `${targetKey}:ready`;
+    if (lastSyncedKeyRef.current === populatedKey) return;
+    lastSyncedKeyRef.current = populatedKey;
+    const entry = direction === 'BUY' ? quote.ask : quote.bid;
+    const dist = entry * 0.006;
+    const abs = Math.abs(entry);
+    const decimals = abs < 0.05 ? 7 : abs < 5 ? 4 : abs < 200 ? 2 : 1;
+    setLimitPrice(entry.toFixed(decimals));
+    setStopLoss((direction === 'BUY' ? entry - dist : entry + dist).toFixed(decimals));
+    setTakeProfit((direction === 'BUY' ? entry + dist * 2 : entry - dist * 2).toFixed(decimals));
+    setPreflight(null);
+  }, [selectedEpic, direction, quote]);
+
+  if (!snapshot || !account) return null;
+
+  if (!inst) {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h1 className="font-display text-xl font-bold">Order Proposal & Risk Preflight Ticket</h1>
+          <p className="text-xs text-[var(--text-secondary)]">
+            Both Demo and Live order routing require an authenticated Capital.com broker session and synced instruments.
+          </p>
+        </div>
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-8 text-center space-y-3">
+          <div className="font-display text-base font-semibold">
+            No Capital.com Instruments Available ({env})
+          </div>
+          <p className="text-xs text-[var(--text-secondary)] max-w-lg mx-auto">
+            Authenticate your Capital.com {env} credentials in the API Credentials Vault to sync real instruments, live Bid/Ask quotes, and route real buy/sell orders.
+          </p>
+          <div className="flex items-center justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setScreen('api_credentials')}
+              className="px-4 py-2 text-xs font-semibold rounded-md bg-[var(--accent-gold)] text-[var(--accent-gold-fg)]"
+            >
+              Open API Vault
+            </button>
+            <button
+              type="button"
+              onClick={() => runAction(() => api.syncInstruments(), 'Synced Capital.com markets')}
+              className="px-4 py-2 text-xs font-medium rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)]"
+            >
+              Sync Catalogue
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const runPreflight = async () => {
+    setChecking(true);
+    try {
+      const res = await api.evaluateRisk({
+        environment: env,
+        accountId: account.accountId,
+        instrumentId: inst.instrumentId,
+        origin: 'MANUAL',
+        direction,
+        orderType,
+        requestedSize: Number(size),
+        limitOrStopPrice: orderType === 'MARKET' ? undefined : Number(limitPrice),
+        stopLoss: stopLoss ? Number(stopLoss) : undefined,
+        takeProfit: takeProfit ? Number(takeProfit) : undefined,
+      });
+      setPreflight(res);
+    } catch (err) {
+      setPreflight(null);
+      notify(
+        'ERROR',
+        'Risk preflight failed',
+        err instanceof Error ? err.message : 'Unable to evaluate Central Risk Authority.'
+      );
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleSubmit = async () => {
+    if (!preflight?.approvalId) return;
+    const res = await runAction(
+      () => api.submitOrder(preflight.approvalId!),
+      `Submitted ${direction} ${size} ${inst.brokerEpic}`
+    );
+    if (res) {
+      setPreflight(null);
+      setScreen('orders_execution');
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <h1 className="font-display text-xl font-bold">Order Proposal & Risk Preflight Ticket</h1>
+            <InfoTip
+              title="Two-Step Protected Order Entry"
+              content="1. Run Risk Preflight checks real Capital.com dealing rules, margin reserve, and max risk per trade. 2. Confirm & Submit routes the approved order once."
+              dismissHint="Switch instrument or reset values anytime before clicking Confirm & Submit."
+            />
+          </div>
+          <p className="text-xs text-[var(--text-secondary)]">
+            Every manual order passes Central Risk Authority validation before OMS broker submission.
+          </p>
+        </div>
+        <div
+          className={`px-3 py-1.5 rounded-md border text-xs font-mono font-semibold ${
+            env === 'LIVE'
+              ? account.liveArmed
+                ? 'border-[var(--live-crimson)] text-[var(--live-crimson)] bg-[var(--live-crimson)]/10'
+                : 'border-[var(--warning)] text-[var(--warning)] bg-[var(--warning)]/10'
+              : 'border-[var(--demo-blue)] text-[var(--demo-blue)] bg-[var(--demo-blue)]/10'
+          }`}
+        >
+          {env} · {account.accountName} · Equity ${account.equity.toFixed(2)}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Left: Order Proposal Form */}
+        <div className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-5 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                Instrument (Spec {inst.spec.specVersion})
+              </label>
+              <select
+                value={selectedEpic}
+                onChange={(e) => {
+                  setSelectedEpic(e.target.value);
+                  setPreflight(null);
+                }}
+                className="w-full px-3 py-2 text-xs font-mono rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]"
+              >
+                {snapshot.instruments.map((i) => (
+                  <option key={i.instrumentId} value={i.brokerEpic}>
+                    {i.brokerEpic} — {i.displayName} ({i.contractType})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                Order Type
+              </label>
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                {(['MARKET', 'LIMIT', 'STOP'] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => {
+                      setOrderType(t);
+                      setPreflight(null);
+                    }}
+                    className={`py-1.5 text-xs font-mono rounded ${
+                      orderType === t
+                        ? 'bg-[var(--bg-surface)] text-[var(--accent-gold)] font-semibold'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setDirection('SELL');
+                setPreflight(null);
+              }}
+              className={`p-3 rounded-md border text-left transition-colors ${
+                direction === 'SELL'
+                  ? 'border-[var(--negative)] bg-[var(--negative)]/10'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-input)]'
+              }`}
+            >
+              <div className="text-[11px] font-mono text-[var(--text-muted)]">SELL (Bid)</div>
+              <div className="text-lg font-mono font-bold tabular-nums text-[var(--negative)]">
+                {quote?.bid ?? '—'}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setDirection('BUY');
+                setPreflight(null);
+              }}
+              className={`p-3 rounded-md border text-left transition-colors ${
+                direction === 'BUY'
+                  ? 'border-[var(--positive)] bg-[var(--positive)]/10'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-input)]'
+              }`}
+            >
+              <div className="text-[11px] font-mono text-[var(--text-muted)]">BUY (Ask)</div>
+              <div className="text-lg font-mono font-bold tabular-nums text-[var(--positive)]">
+                {quote?.ask ?? '—'}
+              </div>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                Quantity (Step {inst.spec.sizeIncrement} · Min {inst.spec.minDealSize})
+              </label>
+              <input
+                type="number"
+                step={inst.spec.sizeIncrement}
+                min={inst.spec.minDealSize}
+                value={size}
+                onChange={(e) => {
+                  setSize(e.target.value);
+                  setPreflight(null);
+                }}
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] outline-none focus:border-[var(--accent-gold)]"
+              />
+            </div>
+
+            {orderType !== 'MARKET' ? (
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  Trigger Level ({orderType})
+                </label>
+                <input
+                  type="number"
+                  step={inst.spec.tickSize}
+                  value={limitPrice}
+                  onChange={(e) => {
+                    setLimitPrice(e.target.value);
+                    setPreflight(null);
+                  }}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] outline-none"
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  Quote Provenance
+                </label>
+                <div className="px-3 py-2 text-xs font-mono rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+                  {quote?.source} · Spread {quote?.spread ?? '—'}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                Stop-Loss (Required by Risk Policy)
+              </label>
+              <input
+                type="number"
+                step={inst.spec.tickSize}
+                value={stopLoss}
+                onChange={(e) => {
+                  setStopLoss(e.target.value);
+                  setPreflight(null);
+                }}
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                Take-Profit (Optional)
+              </label>
+              <input
+                type="number"
+                step={inst.spec.tickSize}
+                value={takeProfit}
+                onChange={(e) => {
+                  setTakeProfit(e.target.value);
+                  setPreflight(null);
+                }}
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="pt-2 flex items-center gap-3">
+            <Tooltip
+              className="flex-1"
+              title="Run Risk Preflight"
+              content="Validates margin, drawdown, exposure, and stop distance, issuing a 45-second single-use Risk Approval Token."
+            >
+              <button
+                type="button"
+                onClick={runPreflight}
+                disabled={checking}
+                className="w-full py-2.5 px-4 text-xs font-semibold rounded-md border border-[var(--accent-teal)] text-[var(--accent-teal)] hover:bg-[var(--accent-teal)]/10"
+              >
+                {checking ? 'Evaluating Risk Authority...' : '1. Run Risk Preflight'}
+              </button>
+            </Tooltip>
+            <Tooltip
+              className="flex-1"
+              title="Confirm & Submit Order"
+              content="Sends the risk-approved order once to Capital.com with duplicate-submission protection."
+            >
+              <button
+                type="button"
+                disabled={!preflight || preflight.decision !== 'APPROVE'}
+                onClick={handleSubmit}
+                className="w-full py-2.5 px-4 text-xs font-semibold rounded-md bg-[var(--accent-gold)] text-[var(--accent-gold-fg)] disabled:opacity-40"
+              >
+                2. Confirm & Submit Order
+              </button>
+            </Tooltip>
+          </div>
+        </div>
+
+        {/* Right: Central Risk Preflight & Impact Breakdown */}
+        <div className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-5 space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[var(--accent-teal)]" />
+              <h2 className="font-display text-sm font-semibold">Preflight & Exposure Impact</h2>
+            </div>
+            <span
+              className={`font-mono text-xs font-bold ${
+                !preflight
+                  ? 'text-[var(--text-muted)]'
+                  : preflight.decision === 'APPROVE'
+                  ? 'text-[var(--positive)]'
+                  : 'text-[var(--negative)]'
+              }`}
+            >
+              {preflight ? preflight.decision : 'PREFLIGHT REQUIRED'}
+            </span>
+          </div>
+
+          {!preflight ? (
+            <div className="py-10 text-center text-xs text-[var(--text-muted)]">
+              Click "Run Risk Preflight" to compute margin impact, worst-case stop risk, and obtain a time-limited Risk Approval Token.
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs font-mono tabular-nums">
+                <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  <div className="text-[11px] text-[var(--text-muted)]">Executable Price</div>
+                  <div className="font-semibold mt-0.5">{preflight.executablePrice}</div>
+                </div>
+                <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  <div className="text-[11px] text-[var(--text-muted)]">Estimated Margin</div>
+                  <div className="font-semibold mt-0.5">${preflight.estimatedMargin.toFixed(2)}</div>
+                </div>
+                <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  <div className="text-[11px] text-[var(--text-muted)]">Worst-Case Risk</div>
+                  <div className="font-semibold mt-0.5">
+                    ${preflight.worstCaseRiskCash.toFixed(2)} ({preflight.worstCaseRiskPct}%)
+                  </div>
+                </div>
+              </div>
+
+              {preflight.recommendedSize !== Number(size) && preflight.recommendedSize > 0 && (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs">
+                  <span>
+                    Risk-bounded recommended size:{' '}
+                    <strong className="font-mono">{preflight.recommendedSize}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSize(String(preflight.recommendedSize));
+                      setPreflight(null);
+                    }}
+                    className="px-2.5 py-1 rounded bg-[var(--accent-teal)] text-[var(--accent-gold-fg)] font-semibold"
+                  >
+                    Apply Size
+                  </button>
+                </div>
+              )}
+
+              <div className="space-y-1.5 max-h-72 overflow-y-auto">
+                {preflight.checks.map((c) => (
+                  <div
+                    key={c.code}
+                    className="flex items-start justify-between gap-3 p-2 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs"
+                  >
+                    <div className="flex items-start gap-2">
+                      {c.status === 'PASS' ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[var(--positive)] mt-0.5 shrink-0" />
+                      ) : (
+                        <AlertTriangle className="w-3.5 h-3.5 text-[var(--negative)] mt-0.5 shrink-0" />
+                      )}
+                      <div>
+                        <div className="font-medium">{c.label}</div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">{c.detail}</div>
+                      </div>
+                    </div>
+                    <span
+                      className={`font-mono text-[11px] font-semibold ${
+                        c.status === 'PASS' ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
+                      }`}
+                    >
+                      {c.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function OrdersExecutionView() {
+  const { snapshot, runAction, setScreen } = useTrading();
+  if (!snapshot) return null;
+
+  const hasUnknown = snapshot.orders.some((o) => o.state === 'UNKNOWN');
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-xl font-bold">Orders & Execution Lifecycle</h1>
+          <p className="text-xs text-[var(--text-secondary)]">
+            Broker-confirmed OMS states. Orders entering UNKNOWN on timeout suppress blind retry until reconciled.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setScreen('order_entry')}
+            className="px-3.5 py-1.5 text-xs font-semibold rounded-md bg-[var(--accent-gold)] text-[var(--accent-gold-fg)]"
+          >
+            New Order
+          </button>
+        </div>
+      </div>
+
+      {hasUnknown && (
+        <div className="p-3 rounded-lg border border-[var(--negative)] bg-[var(--negative)]/10 text-xs flex items-center justify-between gap-3">
+          <div>
+            <strong>UNKNOWN — RECONCILIATION REQUIRED:</strong> One or more orders experienced a transport timeout. No blind retry is allowed until broker confirmation is queried.
+          </div>
+        </div>
+      )}
+
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-left">
+                <th className="py-2.5 px-3 font-medium">Command / Time</th>
+                <th className="py-2.5 px-3 font-medium">Env</th>
+                <th className="py-2.5 px-3 font-medium">Instrument</th>
+                <th className="py-2.5 px-3 font-medium">Side / Type</th>
+                <th className="py-2.5 px-3 font-medium text-right">Size</th>
+                <th className="py-2.5 px-3 font-medium text-right">Price</th>
+                <th className="py-2.5 px-3 font-medium">Broker Ref</th>
+                <th className="py-2.5 px-3 font-medium">OMS State</th>
+                <th className="py-2.5 px-3 font-medium text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {snapshot.orders.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-10 text-center text-[var(--text-muted)]">
+                    No Capital.com order commands recorded yet.
+                  </td>
+                </tr>
+              ) : (
+                snapshot.orders.map((ord) => (
+                  <tr key={ord.commandId} className="border-b border-[var(--border-subtle)]/50">
+                    <td className="py-2.5 px-3">
+                      <div className="font-mono font-semibold">{ord.commandId}</div>
+                      <div className="text-[11px] font-mono text-[var(--text-muted)]">
+                        {new Date(ord.createdAt).toLocaleTimeString()} · {ord.origin}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-[11px]">{ord.environment}</td>
+                    <td className="py-2.5 px-3 font-semibold">{ord.brokerEpic}</td>
+                    <td className="py-2.5 px-3 font-mono">
+                      <span
+                        className={
+                          ord.direction === 'BUY' ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
+                        }
+                      >
+                        {ord.direction}
+                      </span>{' '}
+                      · {ord.orderType}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{ord.size}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      {ord.executedPrice ?? ord.requestedPrice}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-[11px] text-[var(--text-secondary)]">
+                      {ord.dealId ?? ord.dealReference ?? '—'}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-[11px] font-semibold">
+                      <span
+                        className={
+                          ord.state === 'RECONCILED' || ord.state === 'CONFIRMED'
+                            ? 'text-[var(--positive)]'
+                            : ord.state === 'UNKNOWN' || ord.state === 'REJECTED'
+                            ? 'text-[var(--negative)]'
+                            : 'text-[var(--warning)]'
+                        }
+                      >
+                        {ord.state}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-right">
+                      {ord.state === 'UNKNOWN' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            runAction(() => api.reconcileOrder(ord.commandId), `Reconciled ${ord.commandId}`)
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--accent-teal)] text-[var(--accent-gold-fg)] font-semibold"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          Reconcile
+                        </button>
+                      )}
+                      {ord.orderType !== 'MARKET' && ord.state === 'CONFIRMED' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            runAction(() => api.cancelOrder(ord.commandId), `Cancelled ${ord.commandId}`)
+                          }
+                          className="px-2.5 py-1 rounded border border-[var(--border-strong)] hover:text-[var(--negative)]"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function PositionsView() {
+  const { snapshot, runAction } = useTrading();
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editSl, setEditSl] = useState('');
+  const [editTp, setEditTp] = useState('');
+
+  if (!snapshot) return null;
+
+  const env = snapshot.activeEnvironment;
+  const open = snapshot.positions.filter((p) => p.environment === env && p.status === 'OPEN');
+  const closed = snapshot.positions.filter((p) => p.environment === env && p.status === 'CLOSED');
+  const totalUnrealized = open.reduce((acc, p) => acc + p.unrealizedPnl, 0);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-xl font-bold">Positions Management ({env})</h1>
+          <p className="text-xs text-[var(--text-secondary)]">
+            Broker-confirmed open positions, stop-loss / take-profit amendments, and realized closures.
+          </p>
+        </div>
+        <div className="font-mono text-sm font-semibold tabular-nums">
+          Open P&L:{' '}
+          <span className={totalUnrealized >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'}>
+            {totalUnrealized >= 0 ? '+' : ''}${totalUnrealized.toFixed(2)}
+          </span>
+        </div>
+      </div>
+
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg overflow-hidden">
+        <div className="px-4 py-3 border-b border-[var(--border-subtle)] font-display text-sm font-semibold">
+          Open Positions ({open.length})
+        </div>
+        {open.length === 0 ? (
+          <div className="py-8 text-center text-xs text-[var(--text-muted)]">No open positions.</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-left">
+                  <th className="py-2.5 px-3 font-medium">Deal ID</th>
+                  <th className="py-2.5 px-3 font-medium">Instrument</th>
+                  <th className="py-2.5 px-3 font-medium">Side</th>
+                  <th className="py-2.5 px-3 font-medium text-right">Size</th>
+                  <th className="py-2.5 px-3 font-medium text-right">Entry</th>
+                  <th className="py-2.5 px-3 font-medium text-right">Mark</th>
+                  <th className="py-2.5 px-3 font-medium text-right">Stop / Target</th>
+                  <th className="py-2.5 px-3 font-medium text-right">P&L</th>
+                  <th className="py-2.5 px-3 font-medium text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {open.map((p) => {
+                  const isEdit = editingId === p.positionId;
+                  return (
+                    <tr key={p.positionId} className="border-b border-[var(--border-subtle)]/50">
+                      <td className="py-2.5 px-3 font-mono text-[11px]">{p.dealId}</td>
+                      <td className="py-2.5 px-3 font-semibold">{p.brokerEpic}</td>
+                      <td
+                        className={`py-2.5 px-3 font-mono font-semibold ${
+                          p.direction === 'BUY' ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
+                        }`}
+                      >
+                        {p.direction}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">{p.size}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">{p.entryPrice}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {p.direction === 'BUY' ? p.currentBid : p.currentAsk}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {isEdit ? (
+                          <div className="inline-flex gap-1">
+                            <input
+                              type="number"
+                              value={editSl}
+                              onChange={(e) => setEditSl(e.target.value)}
+                              placeholder="SL"
+                              className="w-20 px-1.5 py-0.5 bg-[var(--bg-input)] border border-[var(--border-strong)] rounded"
+                            />
+                            <input
+                              type="number"
+                              value={editTp}
+                              onChange={(e) => setEditTp(e.target.value)}
+                              placeholder="TP"
+                              className="w-20 px-1.5 py-0.5 bg-[var(--bg-input)] border border-[var(--border-strong)] rounded"
+                            />
+                          </div>
+                        ) : (
+                          <span>
+                            {p.stopLoss ?? '—'} / {p.takeProfit ?? '—'}
+                          </span>
+                        )}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${
+                          p.unrealizedPnl >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
+                        }`}
+                      >
+                        {p.unrealizedPnl >= 0 ? '+' : ''}${p.unrealizedPnl.toFixed(2)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right space-x-1.5 whitespace-nowrap">
+                        {isEdit ? (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await runAction(
+                                () =>
+                                  api.amendPosition(
+                                    p.positionId,
+                                    editSl ? Number(editSl) : null,
+                                    editTp ? Number(editTp) : null
+                                  ),
+                                `Amended ${p.brokerEpic} levels`
+                              );
+                              if (res) {
+                                setEditingId(null);
+                              }
+                            }}
+                            className="px-2 py-1 rounded bg-[var(--accent-teal)] text-[var(--accent-gold-fg)] font-semibold"
+                          >
+                            Save
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingId(p.positionId);
+                              setEditSl(p.stopLoss ? String(p.stopLoss) : '');
+                              setEditTp(p.takeProfit ? String(p.takeProfit) : '');
+                            }}
+                            className="px-2 py-1 rounded border border-[var(--border-subtle)]"
+                          >
+                            Amend
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => runAction(() => api.closePosition(p.positionId), `Closed ${p.brokerEpic}`)}
+                          className="px-2 py-1 rounded border border-[var(--negative)]/50 text-[var(--negative)] hover:bg-[var(--negative)]/10"
+                        >
+                          Close
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {closed.length > 0 && (
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg overflow-hidden">
+          <div className="px-4 py-3 border-b border-[var(--border-subtle)] font-display text-sm font-semibold">
+            Recently Closed ({closed.length})
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] text-left">
+                  <th className="py-2 px-3 font-medium">Instrument</th>
+                  <th className="py-2 px-3 font-medium">Side</th>
+                  <th className="py-2 px-3 font-medium text-right">Size</th>
+                  <th className="py-2 px-3 font-medium text-right">Entry</th>
+                  <th className="py-2 px-3 font-medium text-right">Close</th>
+                  <th className="py-2 px-3 font-medium text-right">Realized P&L</th>
+                </tr>
+              </thead>
+              <tbody>
+                {closed.slice(0, 15).map((p) => (
+                  <tr key={p.positionId} className="border-b border-[var(--border-subtle)]/50">
+                    <td className="py-2 px-3 font-semibold">{p.brokerEpic}</td>
+                    <td className="py-2 px-3 font-mono">{p.direction}</td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums">{p.size}</td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums">{p.entryPrice}</td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums">{p.closePrice}</td>
+                    <td
+                      className={`py-2 px-3 text-right font-mono tabular-nums font-semibold ${
+                        (p.realizedPnl ?? 0) >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
+                      }`}
+                    >
+                      {(p.realizedPnl ?? 0) >= 0 ? '+' : ''}${(p.realizedPnl ?? 0).toFixed(2)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PortfolioView() {
+  const { snapshot, setScreen, runAction } = useTrading();
+  if (!snapshot) return null;
+
+  const env = snapshot.activeEnvironment;
+  const activeAcc = snapshot.accounts.find((a) => a.environment === env);
+  const subAccounts = activeAcc?.subAccounts ?? [];
+  const alloc = snapshot.capitalAllocation;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-xl font-bold">Portfolio & Capital Overview</h1>
+          <p className="text-xs text-[var(--text-secondary)]">
+            Broker-confirmed account equity, margin reserve, and asset-class capital allocation.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {subAccounts.length > 1 && (
+            <select
+              value={activeAcc?.accountId ?? ''}
+              onChange={(e) =>
+                runAction(
+                  () => api.switchSubAccount(env, e.target.value),
+                  `Switched ${env} sub-account`
+                )
+              }
+              className="px-3 py-1.5 text-xs font-mono rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+            >
+              {subAccounts.map((sa) => (
+                <option key={sa.accountId} value={sa.accountId}>
+                  {sa.accountName} ({sa.currency})
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={() => setScreen('settings_risk')}
+            className="px-3.5 py-1.5 text-xs font-medium rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+          >
+            Configure Allocation
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4">
+          <div className="text-xs text-[var(--text-secondary)]">Balance ({env})</div>
+          <div className="mt-1 font-mono text-2xl font-bold tabular-nums">
+            ${(activeAcc?.balance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+          </div>
+        </div>
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4">
+          <div className="text-xs text-[var(--text-secondary)]">Equity</div>
+          <div className="mt-1 font-mono text-2xl font-bold tabular-nums">
+            ${(activeAcc?.equity ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+          </div>
+        </div>
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4">
+          <div className="text-xs text-[var(--text-secondary)]">Available Margin</div>
+          <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-[var(--positive)]">
+            ${(activeAcc?.availableMargin ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+          </div>
+        </div>
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4">
+          <div className="text-xs text-[var(--text-secondary)]">Used Margin</div>
+          <div className="mt-1 font-mono text-2xl font-bold tabular-nums">
+            ${(activeAcc?.usedMargin ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-7 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4">
+          <h2 className="font-display text-sm font-semibold pb-3 border-b border-[var(--border-subtle)]">
+            Isolated Environment Accounts
+          </h2>
+          <table className="w-full text-xs mt-2">
+            <thead>
+              <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] text-left">
+                <th className="py-2 font-medium">Environment</th>
+                <th className="py-2 font-medium">Account</th>
+                <th className="py-2 font-medium">Mode</th>
+                <th className="py-2 font-medium text-right">Equity</th>
+                <th className="py-2 font-medium text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {snapshot.accounts.map((a) => (
+                <tr key={a.accountId} className="border-b border-[var(--border-subtle)]/50">
+                  <td className="py-2.5 font-mono font-semibold">{a.environment}</td>
+                  <td className="py-2.5">{a.accountName}</td>
+                  <td className="py-2.5 font-mono text-[11px]">{a.mode}</td>
+                  <td className="py-2.5 text-right font-mono tabular-nums">${a.equity.toFixed(2)}</td>
+                  <td className="py-2.5 text-right font-mono text-[11px]">
+                    {a.environment === 'LIVE'
+                      ? a.liveArmed
+                        ? 'ARMED'
+                        : 'DISARMED'
+                      : a.connected
+                      ? 'CONNECTED'
+                      : 'OFFLINE'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="lg:col-span-5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4 space-y-3">
+          <h2 className="font-display text-sm font-semibold pb-2 border-b border-[var(--border-subtle)]">
+            Target Capital Allocation Budgets
+          </h2>
+          {[
+            ['Commodities (Gold / Oil)', alloc.commodityBudgetPct],
+            ['FX Currencies', alloc.fxBudgetPct],
+            ['Equity Indices', alloc.indexBudgetPct],
+            ['Equities / ETFs / Crypto', alloc.equityCryptoBudgetPct],
+            ['Unallocated Cash Reserve', alloc.reserveCashPct],
+          ].map(([label, pct]) => (
+            <div key={String(label)} className="space-y-1 text-xs">
+              <div className="flex justify-between">
+                <span className="text-[var(--text-secondary)]">{label}</span>
+                <span className="font-mono tabular-nums font-semibold">{pct}%</span>
+              </div>
+              <div className="h-1.5 rounded-full bg-[var(--bg-input)] overflow-hidden">
+                <div
+                  className="h-full bg-[var(--accent-teal)]"
+                  style={{ width: `${Math.min(100, Number(pct))}%` }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
