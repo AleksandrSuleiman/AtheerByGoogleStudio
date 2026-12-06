@@ -1,4 +1,5 @@
 export type {
+  AIProviderStatus,
   AssetClass,
   AtieAgentName,
   AtieAgentReport,
@@ -8,6 +9,8 @@ export type {
   AtieOpportunityCheck,
   AudioAlertConfig,
   AuditEvent,
+  AuthorizationHistoryEvent,
+  AuthorizationStatus,
   BacktestResult,
   BacktestTrade,
   BackupSnapshot,
@@ -16,6 +19,7 @@ export type {
   BrokerConnectionMode,
   BrokerEnvironment,
   BrokerLeverageOption,
+  CalibrationBucket,
   Candle,
   CandleResolution,
   CapitalAllocationConfig,
@@ -26,6 +30,7 @@ export type {
   EconomicEvent,
   EligibilityState,
   EmergencyControlState,
+  ExecutionOrigin,
   IncidentItem,
   IndicatorDefaultsConfig,
   Instrument,
@@ -40,15 +45,23 @@ export type {
   OrderDirection,
   OrderLifecycleState,
   OrderType,
+  OwnerAuthorizationAgreement,
+  OwnerAuthorizationScope,
+  ParameterSensitivityPoint,
   Position,
   PositionSizingConfig,
+  PositionSupervisionConfig,
+  PositionSupervisionEvent,
+  ProbabilityCalibrationMetrics,
   RegimePerformanceSlice,
+  RevocationPolicy,
   RiskCheckItem,
   RiskPolicyConfig,
   RiskPreflightRequest,
   RiskPreflightResult,
   ServiceHealthItem,
   SignalItem,
+  SpreadSlippageStressResult,
   StrategyCategory,
   StrategyCertificationGate,
   StrategyCertificationRecord,
@@ -56,7 +69,10 @@ export type {
   StrategyDefinition,
   StrategyEligibilityResult,
   StrategyHealthRecord,
+  StrategyLifecycleStage,
+  StrategyParameterAuditEntry,
   StrategyParameterBound,
+  StrategyQualificationRecord,
   TradingDefaultsConfig,
   UserPreferencesConfig,
   VaultCredentialStatus,
@@ -83,7 +99,7 @@ export type ScreenId =
   | 'risk_center'
   | 'calendar_news'
   | 'notifications'
-  | 'audio_alerts'
+  | 'owner_authorization'
   | 'broker_connections'
   | 'api_credentials'
   | 'environment_selector'
@@ -110,6 +126,7 @@ export type ScreenId =
   | 'settings_leverage'
   | 'settings_accounts'
   | 'settings_clipboard'
+  | 'audio_alerts'
   | 'config_history';
 
 export interface NavItemDef {
@@ -130,16 +147,17 @@ export const NAV_ITEMS: NavItemDef[] = [
 
   { id: 'order_entry', label: 'Order Entry', specRef: 'ATP-UI-007', group: 'TRADING', keywords: ['buy', 'sell', 'ticket', 'preflight'] },
   { id: 'orders_execution', label: 'Orders & Execution', specRef: 'ATP-UI-008', group: 'TRADING', keywords: ['oms', 'history', 'working'] },
-  { id: 'positions', label: 'Positions', specRef: 'ATP-UI-009', group: 'TRADING', keywords: ['open', 'pnl', 'close'] },
+  { id: 'positions', label: 'Positions', specRef: 'ATP-UI-009', group: 'TRADING', keywords: ['open', 'pnl', 'close', 'supervision'] },
   { id: 'portfolio', label: 'Portfolio & Capital', specRef: 'ATP-UI-010', group: 'TRADING', keywords: ['margin', 'balance', 'accounts'] },
 
   { id: 'ai_intelligence', label: 'Atheer AI (ATIE)', specRef: 'ATP-AI-001', group: 'INTELLIGENCE', keywords: ['ai', 'regime', 'agents', 'atie', 'gemini'] },
-  { id: 'strategies', label: 'Strategies', specRef: 'ATP-UI-011', group: 'INTELLIGENCE', keywords: ['algo', 'compatibility', 'arm'] },
-  { id: 'strategy_research', label: 'Research & Backtest', specRef: 'ATP-UI-012', group: 'INTELLIGENCE', keywords: ['walk-forward', 'quant'] },
+  { id: 'strategies', label: 'Strategies', specRef: 'ATP-UI-011', group: 'INTELLIGENCE', keywords: ['algo', 'compatibility', 'arm', 'qualification'] },
+  { id: 'strategy_research', label: 'Research & Backtest', specRef: 'ATP-UI-012', group: 'INTELLIGENCE', keywords: ['walk-forward', 'quant', 'calibration'] },
   { id: 'signals_center', label: 'Signals Center', specRef: 'ATP-MOD-012', group: 'INTELLIGENCE', keywords: ['signals', 'triggers'] },
   { id: 'risk_center', label: 'Risk Management', specRef: 'ATP-UI-013', group: 'INTELLIGENCE', keywords: ['limits', 'drawdown', 'exposure'] },
   { id: 'calendar_news', label: 'Calendar & Events', specRef: 'ATP-UI-015', group: 'INTELLIGENCE', keywords: ['macro', 'eia', 'fomc'] },
 
+  { id: 'owner_authorization', label: 'Owner Authorization', specRef: 'ATP-AUTH-001', group: 'OPERATIONS', keywords: ['agreement', 'consent', 'revoke', 'ai', 'scope', 'audit'] },
   { id: 'notifications', label: 'Notifications', specRef: 'ATP-UI-021', group: 'OPERATIONS', keywords: ['alerts', 'inbox'] },
   { id: 'broker_connections', label: 'Broker & Accounts', specRef: 'ATP-UI-016', group: 'OPERATIONS', keywords: ['capital.com', 'accounts'] },
   { id: 'api_credentials', label: 'API Credentials Vault', specRef: 'ATP-UI-017', group: 'OPERATIONS', keywords: ['key', 'vault', 'permissions'] },
@@ -149,7 +167,7 @@ export const NAV_ITEMS: NavItemDef[] = [
   { id: 'data_quality', label: 'Data Quality Monitor', specRef: 'ATP-UI-034', group: 'OPERATIONS', keywords: ['freshness', 'gaps'] },
   { id: 'execution_monitor', label: 'Execution Monitor', specRef: 'ATP-UI-035', group: 'OPERATIONS', keywords: ['reconcile', 'unknown'] },
   { id: 'incident_center', label: 'Incident Center', specRef: 'ATP-UI-036', group: 'OPERATIONS', keywords: ['errors', 'incidents'] },
-  { id: 'audit_security', label: 'Audit & Security', specRef: 'ATP-UI-037', group: 'OPERATIONS', keywords: ['trail', 'events'] },
+  { id: 'audit_security', label: 'Audit & Security', specRef: 'ATP-UI-037', group: 'OPERATIONS', keywords: ['trail', 'events', 'hash'] },
   { id: 'active_sessions', label: 'Active Sessions', specRef: 'ATP-UI-038', group: 'OPERATIONS', keywords: ['sessions', 'auth'] },
   { id: 'emergency_controls', label: 'Emergency Controls', specRef: 'ATP-UI-039', group: 'OPERATIONS', keywords: ['kill', 'halt', 'flatten'] },
   { id: 'backup_recovery', label: 'Backup & Recovery', specRef: 'ATP-UI-040', group: 'OPERATIONS', keywords: ['snapshot', 'restore'] },

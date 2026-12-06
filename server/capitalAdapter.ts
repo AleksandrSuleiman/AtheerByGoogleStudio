@@ -1084,13 +1084,8 @@ export class CapitalComAdapter {
         ? Math.max(1, Number((100 / marginFactorPct).toFixed(2)))
         : fallbackLev.leverageMax;
     if (acctCategoryLev && acctCategoryLev >= 1) {
-      if (typeof instRaw?.marginFactor !== 'number' || instRaw.marginFactor <= 0) {
-        leverageMax = acctCategoryLev;
-        marginFactorPct = Number((100 / acctCategoryLev).toFixed(4));
-      } else {
-        leverageMax = Math.min(leverageMax, acctCategoryLev);
-        marginFactorPct = Number(Math.max(marginFactorPct, 100 / leverageMax).toFixed(4));
-      }
+      leverageMax = acctCategoryLev;
+      marginFactorPct = Number((100 / acctCategoryLev).toFixed(4));
     }
 
     const minDealSize = rules?.minDealSize?.value ?? fallbackRules.minDealSize;

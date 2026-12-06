@@ -30,13 +30,70 @@ export type OrderLifecycleState =
   | 'SUBMITTED'
   | 'CONFIRMED'
   | 'PARTIALLY_FILLED'
+  | 'FILLED'
   | 'REJECTED'
   | 'CANCEL_PENDING'
+  | 'CANCELLED'
   | 'AMEND_PENDING'
   | 'CLOSE_PENDING'
   | 'UNKNOWN'
+  | 'RECONCILIATION_REQUIRED'
   | 'RECONCILED'
   | 'CLOSED';
+
+export type ExecutionOrigin = 'MANUAL' | 'STRATEGY' | 'ATIE_AUTONOMOUS' | 'AI_AGENT';
+
+export type AuthorizationStatus = 'PENDING' | 'ACTIVE' | 'SUSPENDED' | 'REVOKED';
+
+export type RevocationPolicy =
+  | 'BLOCK_NEW_AND_KEEP_EXISTING'
+  | 'BLOCK_NEW_AND_CANCEL_PENDING'
+  | 'HALT_ALL';
+
+export interface OwnerAuthorizationScope {
+  enabledEnvironments: BrokerEnvironment[];
+  authorizedAccountIds: string[];
+  allowedAssetClasses: AssetClass[];
+  allowedEpics: string[]; // empty array = all Capital.com broker-eligible CFD epics
+  allowManualTrading: boolean;
+  allowAutomatedTrading: boolean;
+  allowAiAutonomousExecution: boolean;
+  allowedOrderTypes: OrderType[];
+  allowPositionManagement: boolean;
+  allowStopLossTakeProfitAdjustments: boolean;
+  allowOrderModificationCancellation: boolean;
+  maxOrderQuantity: number;
+  maxDailyTrades: number;
+  revocationPolicy: RevocationPolicy;
+}
+
+export interface AuthorizationHistoryEvent {
+  eventId: string;
+  timestamp: string;
+  action: 'CREATED' | 'ACCEPTED' | 'SCOPE_MODIFIED' | 'SUSPENDED' | 'REVOKED' | 'REINSTATED';
+  actor: string;
+  policyRevision: number;
+  summary: string;
+  scopeSnapshot: OwnerAuthorizationScope;
+}
+
+export interface OwnerAuthorizationAgreement {
+  agreementId: string;
+  agreementVersion: string;
+  title: string;
+  ownerIdentity: string;
+  status: AuthorizationStatus;
+  acceptedAt: string | null;
+  revokedAt: string | null;
+  suspendedAt: string | null;
+  lastModifiedAt: string;
+  applicableRiskPolicyRevision: Record<BrokerEnvironment, number>;
+  maskedAccountRefs: { environment: BrokerEnvironment; accountRefMasked: string }[];
+  scope: OwnerAuthorizationScope;
+  legalDisclosuresAcknowledged: boolean;
+  disclosureText: string;
+  history: AuthorizationHistoryEvent[];
+}
 
 export interface InstrumentSpec {
   specVersion: string;
@@ -300,7 +357,7 @@ export interface RiskPreflightRequest {
   environment: BrokerEnvironment;
   accountId: string;
   instrumentId: string;
-  origin: 'MANUAL' | 'STRATEGY';
+  origin: ExecutionOrigin;
   strategyId?: string;
   direction: OrderDirection;
   orderType: OrderType;
@@ -308,6 +365,7 @@ export interface RiskPreflightRequest {
   limitOrStopPrice?: number;
   stopLoss?: number;
   takeProfit?: number;
+  idempotencyKey?: string;
 }
 
 export interface RiskCheckItem {
@@ -346,6 +404,7 @@ export interface RiskPreflightResult {
 export interface OrderCommand {
   commandId: string;
   correlationId: string;
+  idempotencyKey?: string;
   dealReference: string | null;
   dealId: string | null;
   environment: BrokerEnvironment;
@@ -353,23 +412,33 @@ export interface OrderCommand {
   instrumentId: string;
   brokerEpic: string;
   specVersion: string;
-  origin: 'MANUAL' | 'STRATEGY';
+  origin: ExecutionOrigin;
   strategyId: string | null;
   strategyVersion: string | null;
   direction: OrderDirection;
   orderType: OrderType;
   size: number;
+  filledSize?: number;
+  remainingSize?: number;
   requestedPrice: number;
   executedPrice: number | null;
   stopLoss: number | null;
   takeProfit: number | null;
   riskApprovalId: string | null;
   riskPolicyRevision: number;
+  authorizationId?: string | null;
   state: OrderLifecycleState;
   rejectReason: string | null;
   brokerResponseSummary: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ExecutionAuthorizationGateResult {
+  authorized: boolean;
+  checkedAt: string;
+  checks: RiskCheckItem[];
+  reasons: string[];
 }
 
 export interface Position {
@@ -471,6 +540,75 @@ export interface StrategyCompatibilityManifest {
   orderCapabilities: OrderType[];
 }
 
+export type StrategyLifecycleStage =
+  | 'RESEARCH'
+  | 'BACKTESTED'
+  | 'DEMO_QUALIFIED'
+  | 'LIVE_QUALIFIED'
+  | 'ACTIVE'
+  | 'SUSPENDED'
+  | 'REJECTED'
+  | 'RETIRED';
+
+export interface StrategyParameterAuditEntry {
+  auditId: string;
+  timestamp: string;
+  actor: string;
+  strategyVersion: string;
+  reason: string;
+  approvalPolicy: string;
+  previousParameters: Record<string, number | string | boolean>;
+  newParameters: Record<string, number | string | boolean>;
+  supportingData: string;
+  resultingExpectancyR?: number | null;
+}
+
+export interface StrategyQualificationRecord {
+  stage: StrategyLifecycleStage;
+  demoQualified: boolean;
+  demoQualifiedAt: string | null;
+  liveQualified: boolean;
+  liveQualifiedAt: string | null;
+  liveApprovedByOwner: boolean;
+  lastTransitionReason: string;
+  updatedAt: string;
+}
+
+export interface CalibrationBucket {
+  bucketLabel: string;
+  predictedMeanProb: number;
+  empiricalWinRate: number;
+  sampleCount: number;
+}
+
+export interface ProbabilityCalibrationMetrics {
+  brierScore: number;
+  expectedCalibrationError: number;
+  sampleSize: number;
+  outOfSampleWinRatePct: number;
+  buckets: CalibrationBucket[];
+  calibrationQuality: 'GOOD' | 'MODERATE' | 'POOR' | 'INSUFFICIENT_SAMPLE';
+}
+
+export interface ParameterSensitivityPoint {
+  parameterKey: string;
+  variantLabel: string;
+  parameterValue: number;
+  netReturnPct: number;
+  profitFactor: number;
+  maxDrawdownPct: number;
+}
+
+export interface SpreadSlippageStressResult {
+  scenarioName: string;
+  spreadMultiplier: number;
+  slippageMultiplier: number;
+  netReturnPct: number;
+  profitFactor: number;
+  maxDrawdownPct: number;
+  survived: boolean;
+}
+
 export interface StrategyDefinition {
   strategyId: string;
   name: string;
@@ -478,6 +616,8 @@ export interface StrategyDefinition {
   category: StrategyCategory;
   hypothesis: string;
   status: 'VALIDATED_DEMO' | 'RESEARCH' | 'ARCHIVED';
+  lifecycleStage?: StrategyLifecycleStage;
+  qualification?: StrategyQualificationRecord;
   armedEnvironments: BrokerEnvironment[];
   autoExecute?: boolean;
   assignedEpics: string[];
@@ -488,6 +628,7 @@ export interface StrategyDefinition {
   parameters: Record<string, number | string | boolean>;
   defaultParameters?: Record<string, number | string | boolean>;
   parameterBounds?: Record<string, StrategyParameterBound>;
+  parameterAuditHistory?: StrategyParameterAuditEntry[];
   certification?: StrategyCertificationRecord | null;
   lastSignalAt: string | null;
   totalSignalsToday: number;
@@ -603,10 +744,65 @@ export interface BacktestResult {
   walkForwardWindows: WalkForwardWindowMetric[];
   monteCarlo: MonteCarloSummary;
   regimeBreakdown: RegimePerformanceSlice[];
+  calibration?: ProbabilityCalibrationMetrics;
+  stressTests?: SpreadSlippageStressResult[];
+  parameterSensitivity?: ParameterSensitivityPoint[];
   certification?: StrategyCertificationRecord;
   equityCurve: { timestamp: string; equity: number; split: 'IN_SAMPLE' | 'OUT_OF_SAMPLE' }[];
   trades: BacktestTrade[];
   runAt: string;
+}
+
+export interface PositionSupervisionConfig {
+  enabled: boolean;
+  autoAdjustProtection: boolean;
+  breakevenTriggerR: number;
+  trailingTriggerR: number;
+  trailingDistanceR: number;
+  maxSpreadToAtrWarningPct: number;
+  volatilitySpikeMultiplier: number;
+}
+
+export interface PositionSupervisionEvent {
+  eventId: string;
+  timestamp: string;
+  environment: BrokerEnvironment;
+  positionId: string;
+  dealId: string;
+  brokerEpic: string;
+  action:
+    | 'HOLD'
+    | 'MOVE_SL_BREAKEVEN'
+    | 'TRAIL_STOP_LOSS'
+    | 'ALERT_VOLATILITY_SPIKE'
+    | 'ALERT_SPREAD_EXPANSION'
+    | 'ALERT_STALE_QUOTE'
+    | 'ALERT_MARGIN_PRESSURE'
+    | 'ALERT_STRATEGY_DRIFT';
+  executed: boolean;
+  previousStopLoss: number | null;
+  newStopLoss: number | null;
+  currentRMultiple: number;
+  spreadToAtrPct: number;
+  volatilityRatio: number;
+  rationale: string;
+}
+
+export interface AIProviderStatus {
+  activeProviderId: string;
+  modelName: string;
+  configured: boolean;
+  availableProviders: { providerId: string; label: string; configured: boolean }[];
+}
+
+export interface PersistedSessionRecord {
+  sessionId: string;
+  actor: string;
+  role: 'OWNER' | 'OPERATOR';
+  device: string;
+  createdAt: string;
+  lastActiveAt: string;
+  expiresAtMs: number;
 }
 
 export type AtieAgentName =
@@ -740,13 +936,26 @@ export interface IncidentItem {
 
 export interface AuditEvent {
   auditId: string;
+  sequence?: number;
   timestamp: string;
   actor: string;
-  domain: 'AUTH' | 'BROKER' | 'RISK' | 'OMS' | 'STRATEGY' | 'CONFIG' | 'EMERGENCY' | 'BACKUP';
+  domain:
+    | 'AUTH'
+    | 'AUTHORIZATION'
+    | 'BROKER'
+    | 'RISK'
+    | 'OMS'
+    | 'POSITION_SUPERVISION'
+    | 'STRATEGY'
+    | 'CONFIG'
+    | 'EMERGENCY'
+    | 'BACKUP';
   environment: BrokerEnvironment | 'GLOBAL';
   action: string;
   correlationId: string;
   summary: string;
+  prevHash?: string;
+  hash?: string;
 }
 
 export interface ConnectionDiagnosticEvent {
@@ -863,5 +1072,20 @@ export interface WorkstationSnapshot {
   workspaces: WorkspaceLayout[];
   activeWorkspaceId: string;
   atieConfig: AtieAutonomousConfig;
+  authorizationAgreement?: OwnerAuthorizationAgreement;
+  positionSupervisionConfig?: PositionSupervisionConfig;
+  positionSupervisionEvents?: PositionSupervisionEvent[];
+  aiProviderStatus?: AIProviderStatus;
   serviceHealth: ServiceHealthItem[];
 }
+
+export interface GeminiExecutiveBrief {
+  generatedAt: string;
+  model: string;
+  executiveSummary: string;
+  regimeInterpretation: string;
+  keyRisks: string[];
+  suggestedAction: 'PROCEED_WITH_RISK_PREFLIGHT' | 'WAIT_AND_OBSERVE' | 'STAND_DOWN';
+  disclaimer: string;
+}
+

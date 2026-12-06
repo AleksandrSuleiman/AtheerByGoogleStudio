@@ -1,4 +1,5 @@
 import type {
+  AIProviderStatus,
   AssetClass,
   AtieAnalysisSnapshot,
   AtieAutonomousConfig,
@@ -12,10 +13,17 @@ import type {
   MarketQuote,
   OrderCommand,
   OrderDirection,
+  OwnerAuthorizationAgreement,
+  OwnerAuthorizationScope,
   Position,
+  PositionSupervisionConfig,
+  PositionSupervisionEvent,
+  RevocationPolicy,
   RiskPreflightRequest,
   RiskPreflightResult,
   StrategyDefinition,
+  StrategyLifecycleStage,
+  StrategyParameterAuditEntry,
   WorkspaceLayout,
   WorkstationSnapshot,
 } from '../types/trading.ts';
@@ -47,7 +55,17 @@ async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
     headers['Authorization'] = `Bearer ${operatorToken}`;
   }
   const res = await fetch(url, { ...init, headers });
-  const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+  const text = await res.text();
+  let data: { error?: string; code?: string } = {};
+  if (text) {
+    try {
+      data = JSON.parse(text) as { error?: string; code?: string };
+    } catch {
+      if (res.ok) {
+        throw new Error(`Invalid JSON response from ${url}`);
+      }
+    }
+  }
   if (res.status === 401 && data.code === 'OPERATOR_AUTH_REQUIRED') {
     throw new ApiAuthError(data.error || 'Operator authentication required');
   }
@@ -368,6 +386,85 @@ export const api = {
 
   activateWorkspace: (layoutId: string) =>
     apiFetch(`/api/v1/workspaces/activate/${encodeURIComponent(layoutId)}`, { method: 'POST' }),
+
+  getAuthorization: () =>
+    apiFetch<{ agreement: OwnerAuthorizationAgreement }>('/api/v1/authorization'),
+
+  acceptAuthorization: (payload: {
+    ownerIdentity: string;
+    legalDisclosuresAcknowledged: true;
+    scope?: OwnerAuthorizationScope;
+  }) =>
+    apiFetch<{ agreement: OwnerAuthorizationAgreement }>('/api/v1/authorization/accept', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAuthorizationScope: (scope: OwnerAuthorizationScope) =>
+    apiFetch<{ agreement: OwnerAuthorizationAgreement }>('/api/v1/authorization/scope', {
+      method: 'PUT',
+      body: JSON.stringify(scope),
+    }),
+
+  suspendAuthorization: (reason?: string) =>
+    apiFetch<{ agreement: OwnerAuthorizationAgreement }>('/api/v1/authorization/suspend', {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  revokeAuthorization: (payload?: { reason?: string; revocationPolicy?: RevocationPolicy }) =>
+    apiFetch<{
+      agreement: OwnerAuthorizationAgreement;
+      cancelledWorkingOrders: number;
+      preservedPositions: number;
+    }>('/api/v1/authorization/revoke', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  verifyAuditChain: () =>
+    apiFetch<{
+      valid: boolean;
+      checkedCount: number;
+      brokenAtAuditId?: string;
+      reason?: string;
+      totalAuditEntries: number;
+      verifiedAt: string;
+    }>('/api/v1/audit/verify'),
+
+  updateSupervisionConfig: (cfg: Partial<PositionSupervisionConfig>) =>
+    apiFetch<{ config: PositionSupervisionConfig }>('/api/v1/positions/supervision/config', {
+      method: 'PUT',
+      body: JSON.stringify(cfg),
+    }),
+
+  runSupervisionSweep: () =>
+    apiFetch<{ evaluatedPositions: number; events: PositionSupervisionEvent[] }>(
+      '/api/v1/positions/supervision/run',
+      { method: 'POST' }
+    ),
+
+  transitionStrategyLifecycle: (
+    strategyId: string,
+    payload: {
+      targetStage: StrategyLifecycleStage;
+      reason: string;
+      approveLiveByOwner?: boolean;
+    }
+  ) =>
+    apiFetch<{ strategy: StrategyDefinition; auditEntry: StrategyParameterAuditEntry }>(
+      `/api/v1/strategies/${encodeURIComponent(strategyId)}/lifecycle`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  setAiProvider: (providerId: string) =>
+    apiFetch<{ aiProviderStatus: AIProviderStatus }>('/api/v1/ai/provider', {
+      method: 'PUT',
+      body: JSON.stringify({ providerId }),
+    }),
 };
 
 export function playAudioCue(

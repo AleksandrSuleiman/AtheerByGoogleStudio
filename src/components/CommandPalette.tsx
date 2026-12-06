@@ -114,10 +114,10 @@ export function CommandPalette() {
       try {
         const res = await api.searchMarkets(query.trim(), category);
         if (reqSeqRef.current !== seq) return;
-        setRemoteInstruments(res.instruments);
-        setRemoteQuotes(res.quotes);
-        setSearchSource(res.source);
-        setWarning(res.warning ?? null);
+        setRemoteInstruments(Array.isArray(res?.instruments) ? res.instruments : []);
+        setRemoteQuotes(res?.quotes && typeof res.quotes === 'object' ? res.quotes : {});
+        setSearchSource(res?.source ?? '');
+        setWarning(res?.warning ?? null);
       } catch (err) {
         if (reqSeqRef.current !== seq) return;
         setWarning(err instanceof Error ? err.message : 'Live Capital.com index query failed');

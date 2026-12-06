@@ -605,7 +605,7 @@ export function IncidentsAndAuditView({
     if (mode === 'SESSIONS' && isOperatorAuthenticated) {
       api
         .getSessions()
-        .then((res) => setSessions(res.sessions))
+        .then((res) => setSessions(Array.isArray(res?.sessions) ? res.sessions : []))
         .catch(() => {});
     }
   }, [mode, isOperatorAuthenticated]);

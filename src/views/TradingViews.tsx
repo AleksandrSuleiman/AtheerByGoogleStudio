@@ -1077,6 +1077,133 @@ export function PositionsView() {
           </div>
         </div>
       )}
+
+      {snapshot.positionSupervisionConfig && (
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg overflow-hidden">
+          <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-display text-sm font-semibold">
+                Active Position Supervision Engine
+              </div>
+              <div className="text-[11px] text-[var(--text-secondary)]">
+                Continuous monitoring of R-multiple breakeven/trailing SL protection, spread/ATR widening, volatility spikes, margin pressure, and stale quotes.
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() =>
+                  runAction(
+                    () =>
+                      api.updateSupervisionConfig({
+                        enabled: !snapshot.positionSupervisionConfig!.enabled,
+                      }),
+                    `Position Supervision ${snapshot.positionSupervisionConfig!.enabled ? 'paused' : 'enabled'}`
+                  )
+                }
+                className={`px-2.5 py-1.5 rounded border font-mono font-semibold ${
+                  snapshot.positionSupervisionConfig.enabled
+                    ? 'border-[var(--positive)] text-[var(--positive)] bg-[var(--positive)]/10'
+                    : 'border-[var(--border-subtle)] text-[var(--text-muted)]'
+                }`}
+              >
+                {snapshot.positionSupervisionConfig.enabled ? 'Supervision: ON' : 'Supervision: OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  runAction(
+                    () =>
+                      api.updateSupervisionConfig({
+                        autoAdjustProtection: !snapshot.positionSupervisionConfig!.autoAdjustProtection,
+                      }),
+                    `Auto-SL Protection ${snapshot.positionSupervisionConfig!.autoAdjustProtection ? 'disabled' : 'enabled'}`
+                  )
+                }
+                className={`px-2.5 py-1.5 rounded border font-mono font-semibold ${
+                  snapshot.positionSupervisionConfig.autoAdjustProtection
+                    ? 'border-[var(--accent-gold)] text-[var(--accent-gold)] bg-[var(--accent-gold)]/10'
+                    : 'border-[var(--border-subtle)] text-[var(--text-muted)]'
+                }`}
+              >
+                {snapshot.positionSupervisionConfig.autoAdjustProtection ? 'Auto-SL: ON' : 'Auto-SL: OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  runAction(() => api.runSupervisionSweep(), 'Ran active position supervision scan')
+                }
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-[var(--accent-teal)] text-[var(--accent-gold-fg)] font-semibold"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Run Supervision Scan Now
+              </button>
+            </div>
+          </div>
+
+          <div className="px-4 py-2.5 bg-[var(--bg-surface-elevated)] border-b border-[var(--border-subtle)] flex flex-wrap gap-4 text-[11px] font-mono text-[var(--text-secondary)]">
+            <span>Breakeven Trigger: {snapshot.positionSupervisionConfig.breakevenTriggerR}R</span>
+            <span>Trailing Trigger: {snapshot.positionSupervisionConfig.trailingTriggerR}R</span>
+            <span>Trail Offset: {snapshot.positionSupervisionConfig.trailingDistanceR}R</span>
+            <span>Spread/ATR Warn: {snapshot.positionSupervisionConfig.maxSpreadToAtrWarningPct}%</span>
+            <span>Vol Spike Mult: {snapshot.positionSupervisionConfig.volatilitySpikeMultiplier}x</span>
+          </div>
+
+          <div className="overflow-x-auto max-h-64">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-left">
+                  <th className="py-2 px-3 font-medium">Time</th>
+                  <th className="py-2 px-3 font-medium">Instrument</th>
+                  <th className="py-2 px-3 font-medium">Action / Status</th>
+                  <th className="py-2 px-3 font-medium text-right">SL Transition</th>
+                  <th className="py-2 px-3 font-medium text-right">R / Vol / Spread</th>
+                  <th className="py-2 px-3 font-medium">Rationale</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(snapshot.positionSupervisionEvents ?? []).length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-[var(--text-muted)]">
+                      No supervision events logged yet. Click "Run Supervision Scan Now" or stream open positions.
+                    </td>
+                  </tr>
+                ) : (
+                  (snapshot.positionSupervisionEvents ?? []).slice(0, 20).map((ev) => (
+                    <tr key={ev.eventId} className="border-b border-[var(--border-subtle)]/50">
+                      <td className="py-2 px-3 font-mono text-[11px] whitespace-nowrap">
+                        {new Date(ev.timestamp).toLocaleTimeString()}
+                      </td>
+                      <td className="py-2 px-3 font-semibold">{ev.brokerEpic}</td>
+                      <td className="py-2 px-3 font-mono text-[11px]">
+                        <span
+                          className={
+                            ev.executed
+                              ? 'text-[var(--positive)] font-semibold'
+                              : ev.action.startsWith('ALERT_')
+                              ? 'text-[var(--warning)] font-semibold'
+                              : 'text-[var(--text-secondary)]'
+                          }
+                        >
+                          {ev.action}
+                        </span>{' '}
+                        {ev.executed ? '· APPLIED' : ''}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums">
+                        {ev.previousStopLoss ?? '—'} → {ev.newStopLoss ?? '—'}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums text-[11px]">
+                        {ev.currentRMultiple}R · {ev.volatilityRatio}x · {ev.spreadToAtrPct}%
+                      </td>
+                      <td className="py-2 px-3 text-[var(--text-secondary)]">{ev.rationale}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

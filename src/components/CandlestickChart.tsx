@@ -138,9 +138,9 @@ export function CandlestickChart({ epic, height = 400, compact = false }: Candle
     try {
       const res = await api.getCandles(epic, selectedResolution);
       if (seq !== requestSeqRef.current) return;
-      setCandles(res.candles);
-      setSourceLabel(res.source);
-      setFeedError(res.error ?? null);
+      setCandles(Array.isArray(res?.candles) ? res.candles : []);
+      setSourceLabel(res?.source ?? 'DISCONNECTED');
+      setFeedError(res?.error ?? null);
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
       setFeedError(err instanceof Error ? err.message : 'Unable to load Capital.com bars');
@@ -221,7 +221,8 @@ export function CandlestickChart({ epic, height = 400, compact = false }: Candle
   // Live tick update on the rightmost candle
   const liveQuote = snapshot?.quotes[epic];
   const mergedCandles = useMemo(() => {
-    if (!liveQuote || candles.length === 0) return candles;
+    if (!Array.isArray(candles) || candles.length === 0) return [];
+    if (!liveQuote) return candles;
     const copy = [...candles];
     const last = { ...copy[copy.length - 1] };
     last.closeBid = liveQuote.bid;
@@ -244,7 +245,7 @@ export function CandlestickChart({ epic, height = 400, compact = false }: Candle
   );
 
   const visibleSlice = useMemo(() => {
-    if (mergedCandles.length === 0) return { data: [], startIndex: 0 };
+    if (!Array.isArray(mergedCandles) || mergedCandles.length === 0) return { data: [], startIndex: 0 };
     const clampedPan = Math.max(0, Math.min(Math.max(0, mergedCandles.length - 12), panOffset));
     const end = Math.max(12, mergedCandles.length - clampedPan);
     const start = Math.max(0, end - visibleCount);

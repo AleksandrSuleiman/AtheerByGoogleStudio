@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GeminiAIProvider } from './aiProvider.ts';
 import { floorToDealStep, getQuoteToAccountRate, resolveInstrumentLeverage } from './sizingAndFx.ts';
 import type { PersistedState } from './store.ts';
 import {
@@ -19,6 +19,7 @@ import type {
   BrokerEnvironment,
   Candle,
   CandleResolution,
+  GeminiExecutiveBrief,
   Instrument,
   MarketQuote,
   OrderDirection,
@@ -26,15 +27,7 @@ import type {
   StrategyHealthRecord,
 } from './types.ts';
 
-export interface GeminiExecutiveBrief {
-  generatedAt: string;
-  model: string;
-  executiveSummary: string;
-  regimeInterpretation: string;
-  keyRisks: string[];
-  suggestedAction: 'PROCEED_WITH_RISK_PREFLIGHT' | 'WAIT_AND_OBSERVE' | 'STAND_DOWN';
-  disclaimer: string;
-}
+export type { GeminiExecutiveBrief };
 
 /**
  * Evaluates rolling strategy execution health and drift from real OMS/broker records.
@@ -614,86 +607,10 @@ export function runAtieAnalysis(params: {
   };
 }
 
+const defaultGeminiProvider = new GeminiAIProvider();
+
 export async function generateGeminiAiBrief(
   analysis: AtieAnalysisSnapshot
 ): Promise<GeminiExecutiveBrief> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error(
-      'GEMINI_API_KEY is not configured on the server. Deterministic quantitative ATIE analysis remains fully operational.'
-    );
-  }
-
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-
-  const promptPayload = {
-    epic: analysis.epic,
-    environment: analysis.environment,
-    resolution: analysis.resolution,
-    regime: analysis.regime,
-    regimeConfidencePct: analysis.regimeConfidencePct,
-    regimeRationale: analysis.regimeRationale,
-    multiTimeframeSummary: analysis.multiTimeframeSummary,
-    verdict: analysis.verdict,
-    verdictReason: analysis.verdictReason,
-    proposal: analysis.proposal,
-    uncertaintyNotes: analysis.uncertaintyNotes,
-    checklistSummary: analysis.twelvePointChecklist.map((c) => ({
-      name: c.name,
-      status: c.status,
-      detail: c.detail,
-    })),
-  };
-
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: `You are an institutional quantitative risk & portfolio advisor reviewing live Capital.com telemetry. Analyze this deterministic ATIE snapshot concisely, highlight uncertainty honestly, never invent prices, and never override a NO_TRADE_WAIT or risk veto:\n${JSON.stringify(promptPayload)}`,
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          executiveSummary: { type: Type.STRING },
-          regimeInterpretation: { type: Type.STRING },
-          keyRisks: { type: Type.ARRAY, items: { type: Type.STRING } },
-          suggestedAction: {
-            type: Type.STRING,
-            enum: ['PROCEED_WITH_RISK_PREFLIGHT', 'WAIT_AND_OBSERVE', 'STAND_DOWN'],
-          },
-        },
-        required: ['executiveSummary', 'regimeInterpretation', 'keyRisks', 'suggestedAction'],
-      },
-    },
-  });
-
-  const parsed = JSON.parse(response.text || '{}') as {
-    executiveSummary?: string;
-    regimeInterpretation?: string;
-    keyRisks?: string[];
-    suggestedAction?: 'PROCEED_WITH_RISK_PREFLIGHT' | 'WAIT_AND_OBSERVE' | 'STAND_DOWN';
-  };
-
-  return {
-    generatedAt: new Date().toISOString(),
-    model: 'gemini-4-hydrogen',
-    executiveSummary: parsed.executiveSummary || analysis.verdictReason,
-    regimeInterpretation: parsed.regimeInterpretation || analysis.regimeRationale,
-    keyRisks:
-      Array.isArray(parsed.keyRisks) && parsed.keyRisks.length > 0
-        ? parsed.keyRisks
-        : analysis.uncertaintyNotes,
-    suggestedAction:
-      analysis.verdict === 'NO_TRADE_WAIT' && parsed.suggestedAction === 'PROCEED_WITH_RISK_PREFLIGHT'
-        ? 'WAIT_AND_OBSERVE'
-        : parsed.suggestedAction || 'WAIT_AND_OBSERVE',
-    disclaimer:
-      'Advisory decision-support only. Every order requires Central Risk Authority preflight approval and owner confirmation.',
-  };
+  return defaultGeminiProvider.generateExecutiveBrief(analysis);
 }

@@ -94,14 +94,28 @@ export function TradingProvider({ children }: { children: React.ReactNode }) {
     try {
       const data = await api.getSnapshot();
       setSnapshot(data);
+      setIsOperatorAuthenticated(true);
     } catch (err) {
-      notify('ERROR', 'Failed to refresh workstation state', err instanceof Error ? err.message : undefined);
+      if (err instanceof ApiAuthError) {
+        setOperatorToken(null);
+        setSnapshot(null);
+        setIsOperatorAuthenticated(false);
+        setAuthModalOpen(true);
+      } else {
+        notify('ERROR', 'Failed to refresh workstation state', err instanceof Error ? err.message : undefined);
+      }
     } finally {
       setLoading(false);
     }
   }, [notify]);
 
   useEffect(() => {
+    if (!getOperatorToken()) {
+      setIsOperatorAuthenticated(false);
+      setAuthModalOpen(true);
+      setLoading(false);
+      return;
+    }
     refreshSnapshot();
   }, [refreshSnapshot]);
 
@@ -118,19 +132,37 @@ export function TradingProvider({ children }: { children: React.ReactNode }) {
     }
   }, [snapshot, selectedEpic]);
 
-  // WebSocket live tick & event stream
+  // WebSocket live tick & event stream (requires authenticated operator token)
   useEffect(() => {
+    const token = getOperatorToken();
+    if (!isOperatorAuthenticated || !token) {
+      setWsConnected(false);
+      return;
+    }
+
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
 
     const connect = () => {
       if (disposed) return;
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${proto}//${window.location.host}/ws`);
-      ws.onopen = () => setWsConnected(true);
-      ws.onclose = () => {
+      const currentToken = getOperatorToken();
+      if (!currentToken) {
         setWsConnected(false);
+        return;
+      }
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${window.location.host}/ws?token=${encodeURIComponent(currentToken)}`);
+      ws.onopen = () => setWsConnected(true);
+      ws.onclose = (ev) => {
+        setWsConnected(false);
+        if (ev.code === 4001) {
+          setOperatorToken(null);
+          setIsOperatorAuthenticated(false);
+          setSnapshot(null);
+          setAuthModalOpen(true);
+          return;
+        }
         if (!disposed) {
           reconnectTimer = setTimeout(connect, 2500);
         }
@@ -191,7 +223,7 @@ export function TradingProvider({ children }: { children: React.ReactNode }) {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (ws) ws.close();
     };
-  }, [refreshSnapshot]);
+  }, [isOperatorAuthenticated, notify, refreshSnapshot]);
 
   // Global Cmd+K / Ctrl+K and '/' shortcut for Symbol Search & Command Palette
   useEffect(() => {
@@ -305,6 +337,8 @@ export function TradingProvider({ children }: { children: React.ReactNode }) {
       setOperatorToken(null);
     }
     setIsOperatorAuthenticated(false);
+    setSnapshot(null);
+    setAuthModalOpen(true);
     notify('INFO', 'Operator session locked');
   }, [notify]);
 

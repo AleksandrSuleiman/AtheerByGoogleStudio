@@ -40,6 +40,7 @@ import {
   OverviewView,
   WorkspaceManagerView,
 } from './views/WorkspaceViews.tsx';
+import { AuthorizationView } from './views/AuthorizationView.tsx';
 
 function WorkstationRouter() {
   const { screen, loading, snapshot } = useTrading();
@@ -55,6 +56,14 @@ function WorkstationRouter() {
           />
           <div className="font-display text-sm font-semibold">Initializing ATHEER Trading Pro...</div>
         </div>
+      </div>
+    );
+  }
+
+  if (!snapshot) {
+    return (
+      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+        <AuthModal />
       </div>
     );
   }
@@ -98,6 +107,8 @@ function WorkstationRouter() {
       case 'calendar_news':
         return <CalendarNewsView />;
 
+      case 'owner_authorization':
+        return <AuthorizationView />;
       case 'notifications':
         return <NotificationsView />;
       case 'broker_connections':

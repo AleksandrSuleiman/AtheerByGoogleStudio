@@ -5,19 +5,29 @@ import http from 'http';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { WebSocket, WebSocketServer } from 'ws';
-import {
-  computeStrategyHealth,
-  generateGeminiAiBrief,
-  runAtieAnalysis,
-} from './server/atieEngine.ts';
+import { defaultAiRegistry } from './server/aiProvider.ts';
+import { computeStrategyHealth, runAtieAnalysis } from './server/atieEngine.ts';
+import { AuthorizationService } from './server/authorizationService.ts';
 import { CapitalComAdapter, defaultLeverageForAssetClass } from './server/capitalAdapter.ts';
+import { ExecutionOrchestrator } from './server/executionOrchestrator.ts';
 import { MarketFeedStore } from './server/marketFeed.ts';
+import { PositionSupervisionEngine } from './server/positionManager.ts';
 import { RiskAndOmsEngine } from './server/riskAndOms.ts';
+import {
+  createRateLimiter,
+  extractBearerToken,
+  hashPasscode,
+  PersistentSessionManager,
+  verifyAuditChain,
+  verifyPasscode,
+} from './server/security.ts';
 import { StateStore } from './server/store.ts';
 import {
+  createDefaultQualification,
   evaluateLiveSignal,
   evaluateStrategyCompatibility,
   runDeterministicBacktest,
+  transitionStrategyLifecycle,
   validateAndClampStrategyParameters,
 } from './server/strategies.ts';
 import type {
@@ -26,67 +36,52 @@ import type {
   CandleResolution,
   ConfigRevisionRecord,
   Instrument,
-  RiskPreflightRequest,
+  PersistedSessionRecord,
   WorkstationSnapshot,
 } from './server/types.ts';
+import {
+  aiProposeOrderSchema,
+  amendPositionSchema,
+  atieAnalyzeSchema,
+  authPasscodeSchema,
+  authorizationAcceptSchema,
+  authorizationScopeSchema,
+  authorizationSuspendRevokeSchema,
+  backtestRunSchema,
+  emergencyActionSchema,
+  environmentSwitchSchema,
+  parseRequestBody,
+  positionSupervisionConfigSchema,
+  riskPreflightSchema,
+  strategyLifecycleTransitionSchema,
+  strategyToggleSchema,
+  submitOrderSchema,
+  vaultCredentialsSchema,
+} from './server/validation.ts';
 
 dotenv.config();
 
 const PORT = 3000;
-const SESSION_SECRET = process.env.ATHEER_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-
-interface ActiveSession {
-  sessionId: string;
-  actor: string;
-  device: string;
-  createdAt: string;
-  lastActiveAt: string;
-  expiresAtMs: number;
-}
-
-const activeSessions = new Map<string, ActiveSession>();
-
-function hashPasscode(passcode: string, saltHex?: string): string {
-  const salt = saltHex ?? crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(passcode, salt, 64).toString('hex');
-  return `${salt}:${derived}`;
-}
-
-function verifyPasscode(passcode: string, storedHash: string): boolean {
-  const [salt, expectedHex] = storedHash.split(':');
-  if (!salt || !expectedHex) return false;
-  const actualBuf = crypto.scryptSync(passcode, salt, 64);
-  const expectedBuf = Buffer.from(expectedHex, 'hex');
-  if (actualBuf.length !== expectedBuf.length) return false;
-  return crypto.timingSafeEqual(actualBuf, expectedBuf);
-}
-
-function signSessionToken(sessionId: string): string {
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(sessionId).digest('hex');
-  return `${sessionId}.${sig}`;
-}
-
-function verifySessionToken(token: string | undefined): ActiveSession | null {
-  if (!token) return null;
-  const [sessionId, sig] = token.split('.');
-  if (!sessionId || !sig) return null;
-  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(sessionId).digest('hex');
-  const a = Buffer.from(sig, 'hex');
-  const b = Buffer.from(expectedSig, 'hex');
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-  const sess = activeSessions.get(sessionId);
-  if (!sess || Date.now() > sess.expiresAtMs) {
-    activeSessions.delete(sessionId);
-    return null;
-  }
-  sess.lastActiveAt = new Date().toISOString();
-  return sess;
-}
 
 const store = new StateStore();
+const sessionManager = new PersistentSessionManager({
+  getSessions: () => store.state.activeSessions ?? [],
+  setSessions: (next) => {
+    store.state.activeSessions = next;
+  },
+});
 const marketFeed = new MarketFeedStore();
 const capitalAdapter = new CapitalComAdapter();
-const riskOms = new RiskAndOmsEngine(store, marketFeed, capitalAdapter);
+const authorizationService = new AuthorizationService(store);
+const riskOms = new RiskAndOmsEngine(store, marketFeed, capitalAdapter, authorizationService);
+const executionOrchestrator = new ExecutionOrchestrator(store, riskOms);
+const positionSupervision = new PositionSupervisionEngine(
+  store,
+  marketFeed,
+  riskOms,
+  authorizationService
+);
+const aiRegistry = defaultAiRegistry;
 
 function mergeBrokerInstruments(incoming: Instrument[]): void {
   const cfdIncoming = incoming.filter(
@@ -121,9 +116,9 @@ function mergeBrokerInstruments(incoming: Instrument[]): void {
       if (incomingIsAuthoritativeDetail) {
         existing.spec = inst.spec;
       } else {
+        existing.spec.leverageMax = inst.spec.leverageMax;
+        existing.spec.marginFactorPct = inst.spec.marginFactorPct;
         if (!existingIsAuthoritativeDetail) {
-          existing.spec.leverageMax = inst.spec.leverageMax;
-          existing.spec.marginFactorPct = inst.spec.marginFactorPct;
           existing.spec.minDealSize = inst.spec.minDealSize;
           existing.spec.maxDealSize = inst.spec.maxDealSize;
           existing.spec.sizeIncrement = inst.spec.sizeIncrement;
@@ -199,6 +194,10 @@ function buildSnapshot(): WorkstationSnapshot {
     workspaces: state.workspaces,
     activeWorkspaceId: state.activeWorkspaceId,
     atieConfig: state.atieConfig,
+    authorizationAgreement: authorizationService.getAgreement(),
+    positionSupervisionConfig: positionSupervision.getConfig(),
+    positionSupervisionEvents: state.positionSupervisionEvents ?? [],
+    aiProviderStatus: aiRegistry.getStatus(),
     serviceHealth: [
       {
         service: 'Backend API & Realtime Gateway',
@@ -288,8 +287,26 @@ async function startServer() {
     }
   }
 
-  wss.on('connection', (ws) => {
-    ws.send(JSON.stringify({ type: 'CONNECTED', timestamp: new Date().toISOString() }));
+  wss.on('connection', (ws, req) => {
+    const reqUrl = new URL(req.url || '/ws', 'http://localhost');
+    const queryToken = reqUrl.searchParams.get('token') ?? undefined;
+    const protocolHeader = req.headers['sec-websocket-protocol'];
+    const protoToken =
+      typeof protocolHeader === 'string' && protocolHeader.startsWith('atheer-token.')
+        ? protocolHeader.slice('atheer-token.'.length)
+        : undefined;
+    const session = sessionManager.verifyToken(queryToken || protoToken);
+    if (!session) {
+      ws.close(4001, 'Operator authentication required for realtime WebSocket stream');
+      return;
+    }
+    ws.send(
+      JSON.stringify({
+        type: 'CONNECTED',
+        actor: session.actor,
+        timestamp: new Date().toISOString(),
+      })
+    );
   });
 
   const reauthInFlight: Partial<Record<BrokerEnvironment, Promise<boolean>>> = {};
@@ -390,6 +407,7 @@ async function startServer() {
       );
       if (store.state.activeEnvironment === environment) {
         riskOms.refreshAccountMarkToMarket();
+        positionSupervision.evaluatePositionTick(environment, tick.brokerEpic).catch(() => {});
         broadcast({
           type: 'TICK',
           quotes: [updated],
@@ -502,21 +520,46 @@ async function startServer() {
     return { latencyMs: authRes.latencyMs, epicsCount: subscribedEpics.length };
   }
 
-  // Require operator Bearer session on protected mutations
+  // Rate limiters on authentication, risk/order execution, and AI analysis
+  app.use(
+    '/api/v1/auth/',
+    createRateLimiter({ windowMs: 60_000, maxRequests: 30, bucketPrefix: 'auth' })
+  );
+  app.use(
+    '/api/v1/risk/',
+    createRateLimiter({ windowMs: 60_000, maxRequests: 80, bucketPrefix: 'risk' })
+  );
+  app.use(
+    '/api/v1/orders',
+    createRateLimiter({ windowMs: 60_000, maxRequests: 60, bucketPrefix: 'orders' })
+  );
+  app.use(
+    '/api/v1/ai/',
+    createRateLimiter({ windowMs: 60_000, maxRequests: 60, bucketPrefix: 'ai' })
+  );
+
+  // Require operator Bearer session on protected endpoints
   function requireOperatorAuth(req: Request, res: Response, next: NextFunction): void {
-    const authHeader = req.headers.authorization;
-    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : undefined;
-    const session = verifySessionToken(token);
+    const token = extractBearerToken(req);
+    const session = sessionManager.verifyToken(token);
     if (!session) {
       res.status(401).json({
-        error: 'Operator authentication required for workstation mutations',
+        error: 'Operator authentication required to access trading workstation endpoints',
         code: 'OPERATOR_AUTH_REQUIRED',
       });
       return;
     }
-    (req as Request & { operatorSession?: ActiveSession }).operatorSession = session;
+    (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession = session;
     next();
   }
+
+  app.get('/api/v1/health', (_req, res) => {
+    res.json({
+      status: 'OK',
+      service: 'ATHEER Trading Pro Control Plane',
+      timestamp: new Date().toISOString(),
+    });
+  });
 
   // --- Auth Routes ---
   app.get('/api/v1/auth/status', (_req, res) => {
@@ -532,100 +575,84 @@ async function startServer() {
       res.status(409).json({ error: 'Operator passcode already configured' });
       return;
     }
-    const { passcode } = req.body as { passcode?: string };
-    if (typeof passcode !== 'string' || passcode.length < 6) {
-      res.status(400).json({ error: 'Passcode must be at least 6 characters' });
-      return;
-    }
-    store.state.operatorPasscodeHash = hashPasscode(passcode);
-    const sessionId = `sess-${crypto.randomBytes(6).toString('hex')}`;
-    const nowIso = new Date().toISOString();
-    const sess: ActiveSession = {
-      sessionId,
+    const parsed = parseRequestBody(authPasscodeSchema, req, res);
+    if (!parsed) return;
+    store.state.operatorPasscodeHash = hashPasscode(parsed.passcode);
+    const { token, session } = sessionManager.issueSession({
       actor: store.state.preferences.displayName || 'Project Owner',
+      role: 'OWNER',
       device: req.headers['user-agent']?.slice(0, 60) || 'Workstation Browser',
-      createdAt: nowIso,
-      lastActiveAt: nowIso,
-      expiresAtMs: Date.now() + 12 * 3600_000,
-    };
-    activeSessions.set(sessionId, sess);
+    });
     store.appendAudit({
-      actor: sess.actor,
+      actor: session.actor,
       domain: 'AUTH',
       environment: 'GLOBAL',
       action: 'OPERATOR_PASSCODE_CLAIMED',
-      correlationId: sessionId,
-      summary: 'Initial operator passcode claimed and session issued',
+      correlationId: session.sessionId,
+      summary: 'Initial operator passcode claimed and persistent session issued',
     });
     store.save();
-    res.json({ token: signSessionToken(sessionId), session: sess });
+    res.json({ token, session });
   });
 
   app.post('/api/v1/auth/login', (req, res) => {
-    const { passcode } = req.body as { passcode?: string };
-    if (typeof passcode !== 'string' || !passcode) {
-      res.status(400).json({ error: 'Passcode is required' });
-      return;
-    }
+    const parsed = parseRequestBody(authPasscodeSchema, req, res);
+    if (!parsed) return;
     const envPasscode = process.env.ATHEER_ADMIN_PASSCODE;
     let valid = false;
     if (envPasscode) {
-      const a = Buffer.from(passcode);
+      const a = Buffer.from(parsed.passcode);
       const b = Buffer.from(envPasscode);
       valid = a.length === b.length && crypto.timingSafeEqual(a, b);
     } else if (store.state.operatorPasscodeHash) {
-      valid = verifyPasscode(passcode, store.state.operatorPasscodeHash);
+      valid = verifyPasscode(parsed.passcode, store.state.operatorPasscodeHash);
     }
     if (!valid) {
       res.status(401).json({ error: 'Invalid operator passcode' });
       return;
     }
-    const sessionId = `sess-${crypto.randomBytes(6).toString('hex')}`;
-    const nowIso = new Date().toISOString();
-    const sess: ActiveSession = {
-      sessionId,
+    const { token, session } = sessionManager.issueSession({
       actor: store.state.preferences.displayName || 'Project Owner',
+      role: 'OWNER',
       device: req.headers['user-agent']?.slice(0, 60) || 'Workstation Browser',
-      createdAt: nowIso,
-      lastActiveAt: nowIso,
-      expiresAtMs: Date.now() + 12 * 3600_000,
-    };
-    activeSessions.set(sessionId, sess);
+    });
     store.appendAudit({
-      actor: sess.actor,
+      actor: session.actor,
       domain: 'AUTH',
       environment: 'GLOBAL',
       action: 'OPERATOR_LOGIN',
-      correlationId: sessionId,
+      correlationId: session.sessionId,
       summary: 'Operator authenticated to workstation control plane',
     });
     store.save();
-    res.json({ token: signSessionToken(sessionId), session: sess });
+    res.json({ token, session });
   });
 
   app.post('/api/v1/auth/logout', requireOperatorAuth, (req, res) => {
-    const sess = (req as Request & { operatorSession?: ActiveSession }).operatorSession;
+    const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
     if (sess) {
-      activeSessions.delete(sess.sessionId);
+      sessionManager.revokeSession(sess.sessionId);
+      store.save();
     }
     res.json({ ok: true });
   });
 
   app.get('/api/v1/sessions', requireOperatorAuth, (_req, res) => {
-    res.json({ sessions: Array.from(activeSessions.values()) });
+    res.json({ sessions: sessionManager.listActiveSessions() });
   });
 
   app.delete('/api/v1/sessions/:sessionId', requireOperatorAuth, (req, res) => {
-    activeSessions.delete(String(req.params.sessionId));
+    sessionManager.revokeSession(String(req.params.sessionId));
+    store.save();
     res.json({ ok: true });
   });
 
-  // --- Read Queries ---
-  app.get('/api/v1/snapshot', (_req, res) => {
+  // --- Protected Read Queries ---
+  app.get('/api/v1/snapshot', requireOperatorAuth, (_req, res) => {
     res.json(buildSnapshot());
   });
 
-  app.get('/api/v1/candles', async (req, res) => {
+  app.get('/api/v1/candles', requireOperatorAuth, async (req, res) => {
     const epic = String(req.query.epic || store.state.instruments[0]?.brokerEpic || '');
     const resolution = String(req.query.resolution || 'MINUTE_15') as CandleResolution;
     const activeEnv = store.state.activeEnvironment;
@@ -676,7 +703,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/v1/markets/search', async (req, res) => {
+  app.get('/api/v1/markets/search', requireOperatorAuth, async (req, res) => {
     const env = store.state.activeEnvironment;
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const categoryRaw = typeof req.query.category === 'string' ? req.query.category.trim().toUpperCase() : 'ALL';
@@ -786,7 +813,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/v1/instruments/:epic/details', async (req, res) => {
+  app.get('/api/v1/instruments/:epic/details', requireOperatorAuth, async (req, res) => {
     const env = store.state.activeEnvironment;
     const epic = String(req.params.epic);
     if (!capitalAdapter.hasActiveSession(env)) {
@@ -825,7 +852,7 @@ async function startServer() {
     res.json({ instrument: inst });
   });
 
-  app.get('/api/v1/instruments/navigation', async (_req, res) => {
+  app.get('/api/v1/instruments/navigation', requireOperatorAuth, async (_req, res) => {
     const env = store.state.activeEnvironment;
     if (!capitalAdapter.hasActiveSession(env)) {
       res.status(400).json({ error: `Capital.com ${env} session is disconnected` });
@@ -921,7 +948,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/v1/accounts/preferences', async (_req, res) => {
+  app.get('/api/v1/accounts/preferences', requireOperatorAuth, async (_req, res) => {
     const env = store.state.activeEnvironment;
     if (!capitalAdapter.hasActiveSession(env)) {
       res.status(400).json({ error: `Capital.com ${env} session is not authenticated` });
@@ -991,21 +1018,9 @@ async function startServer() {
   });
 
   app.post('/api/v1/vault/credentials', requireOperatorAuth, async (req, res) => {
-    const { environment, label, apiKey, identifier, password } = req.body as {
-      environment: BrokerEnvironment;
-      label?: string;
-      apiKey: string;
-      identifier: string;
-      password: string;
-    };
-    if (environment !== 'DEMO' && environment !== 'LIVE') {
-      res.status(400).json({ error: 'Environment must be DEMO or LIVE' });
-      return;
-    }
-    if (!apiKey?.trim() || !identifier?.trim() || !password?.trim()) {
-      res.status(400).json({ error: 'API key, identifier, and password are required' });
-      return;
-    }
+    const parsed = parseRequestBody(vaultCredentialsSchema, req, res);
+    if (!parsed) return;
+    const { environment, label, apiKey, identifier, password } = parsed;
 
     const creds = {
       apiKey: apiKey.trim(),
@@ -1147,15 +1162,9 @@ async function startServer() {
   });
 
   app.post('/api/v1/environment', requireOperatorAuth, async (req, res) => {
-    const { environment, armLive, confirmPhrase } = req.body as {
-      environment: BrokerEnvironment;
-      armLive?: boolean;
-      confirmPhrase?: string;
-    };
-    if (environment !== 'DEMO' && environment !== 'LIVE') {
-      res.status(400).json({ error: 'Invalid environment' });
-      return;
-    }
+    const parsed = parseRequestBody(environmentSwitchSchema, req, res);
+    if (!parsed) return;
+    const { environment, armLive, confirmPhrase } = parsed;
     const liveAcc = store.state.accounts.find((a) => a.environment === 'LIVE');
     if (armLive === true && liveAcc) {
       if (confirmPhrase !== 'ARM LIVE EXECUTION') {
@@ -1219,11 +1228,89 @@ async function startServer() {
     res.json({ activeEnvironment: store.state.activeEnvironment, activeMode: store.state.activeMode });
   });
 
-  // --- Risk Preflight & Order Execution ---
-  app.post('/api/v1/risk/evaluate', async (req, res) => {
+  // --- Risk Preflight, Owner Authorization, Active Position Supervision & Order Execution ---
+  app.get('/api/v1/authorization', requireOperatorAuth, (_req, res) => {
+    res.json({ agreement: authorizationService.getAgreement() });
+  });
+
+  app.post('/api/v1/authorization/accept', requireOperatorAuth, (req, res) => {
+    const parsed = parseRequestBody(authorizationAcceptSchema, req, res);
+    if (!parsed) return;
+    const agreement = authorizationService.acceptAgreement({
+      ownerIdentity: parsed.ownerIdentity,
+      scope: parsed.scope,
+    });
+    broadcast({ type: 'SNAPSHOT_UPDATED' });
+    res.json({ agreement });
+  });
+
+  app.put('/api/v1/authorization/scope', requireOperatorAuth, (req, res) => {
+    const parsed = parseRequestBody(authorizationScopeSchema, req, res);
+    if (!parsed) return;
+    const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
+    const agreement = authorizationService.updateScope(parsed, sess?.actor || 'Owner');
+    broadcast({ type: 'SNAPSHOT_UPDATED' });
+    res.json({ agreement });
+  });
+
+  app.post('/api/v1/authorization/suspend', requireOperatorAuth, (req, res) => {
+    const parsed = parseRequestBody(authorizationSuspendRevokeSchema, req, res);
+    if (!parsed) return;
+    const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
+    const agreement = authorizationService.suspendAgreement(sess?.actor || 'Owner', parsed.reason);
+    broadcast({ type: 'SNAPSHOT_UPDATED' });
+    res.json({ agreement });
+  });
+
+  app.post('/api/v1/authorization/revoke', requireOperatorAuth, async (req, res) => {
+    const parsed = parseRequestBody(authorizationSuspendRevokeSchema, req, res);
+    if (!parsed) return;
+    const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
+    const outcome = await authorizationService.revokeAgreement({
+      actor: sess?.actor || 'Owner',
+      reason: parsed.reason,
+      overridePolicy: parsed.revocationPolicy,
+      cancelWorkingOrder: (commandId, actor) => riskOms.cancelWorkingOrder(commandId, actor),
+    });
+    broadcast({ type: 'SNAPSHOT_UPDATED' });
+    res.json(outcome);
+  });
+
+  app.get('/api/v1/audit/verify', requireOperatorAuth, (_req, res) => {
+    const oldestFirst = [...store.state.auditLog].reverse();
+    const verification = verifyAuditChain(oldestFirst);
+    res.json({
+      ...verification,
+      totalAuditEntries: store.state.auditLog.length,
+      verifiedAt: new Date().toISOString(),
+    });
+  });
+
+  app.put('/api/v1/positions/supervision/config', requireOperatorAuth, (req, res) => {
+    const parsed = parseRequestBody(positionSupervisionConfigSchema, req, res);
+    if (!parsed) return;
+    const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
+    const current = positionSupervision.getConfig();
+    const updated = positionSupervision.updateConfig(
+      { ...current, ...parsed },
+      sess?.actor || 'Owner'
+    );
+    broadcast({ type: 'SNAPSHOT_UPDATED' });
+    res.json({ config: updated });
+  });
+
+  app.post('/api/v1/positions/supervision/run', requireOperatorAuth, async (_req, res) => {
+    const env = store.state.activeEnvironment;
+    const events = await positionSupervision.runSupervisionSweep(env, true);
+    broadcast({ type: 'SNAPSHOT_UPDATED' });
+    res.json({ evaluatedPositions: events.length, events });
+  });
+
+  app.post('/api/v1/risk/evaluate', requireOperatorAuth, async (req, res) => {
+    const parsed = parseRequestBody(riskPreflightSchema, req, res);
+    if (!parsed) return;
     try {
-      const body = req.body as RiskPreflightRequest;
-      const result = await riskOms.evaluatePreflight(body);
+      const result = await riskOms.evaluatePreflight(parsed);
       res.json(result);
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Preflight failed' });
@@ -1231,14 +1318,15 @@ async function startServer() {
   });
 
   app.post('/api/v1/orders', requireOperatorAuth, async (req, res) => {
+    const parsed = parseRequestBody(submitOrderSchema, req, res);
+    if (!parsed) return;
     try {
-      const { approvalId } = req.body as { approvalId?: string };
-      if (typeof approvalId !== 'string' || !approvalId.trim()) {
-        res.status(400).json({ error: 'Valid approvalId is required' });
-        return;
-      }
-      const sess = (req as Request & { operatorSession?: ActiveSession }).operatorSession;
-      const command = await riskOms.executeApprovedOrder(approvalId.trim(), sess?.actor || 'Owner');
+      const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
+      const command = await executionOrchestrator.executePreapproved(
+        parsed.approvalId,
+        sess?.actor || 'Owner',
+        parsed.idempotencyKey
+      );
       broadcast({ type: 'SNAPSHOT_UPDATED' });
       res.json({ order: command });
     } catch (err) {
@@ -1248,7 +1336,7 @@ async function startServer() {
 
   app.post('/api/v1/orders/:commandId/reconcile', requireOperatorAuth, async (req, res) => {
     try {
-      const sess = (req as Request & { operatorSession?: ActiveSession }).operatorSession;
+      const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
       const command = await riskOms.reconcileUnknownOrder(
         String(req.params.commandId),
         sess?.actor || 'Owner'
@@ -1268,7 +1356,7 @@ async function startServer() {
         return;
       }
       const result = await riskOms.reconcileBrokerState(env);
-      const sess = (req as Request & { operatorSession?: ActiveSession }).operatorSession;
+      const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
       store.appendAudit({
         actor: sess?.actor || 'Owner',
         domain: 'OMS',
@@ -1287,7 +1375,7 @@ async function startServer() {
 
   app.post('/api/v1/orders/:commandId/cancel', requireOperatorAuth, async (req, res) => {
     try {
-      const sess = (req as Request & { operatorSession?: ActiveSession }).operatorSession;
+      const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
       const order = await riskOms.cancelWorkingOrder(
         String(req.params.commandId),
         sess?.actor || 'Owner'
@@ -1301,7 +1389,7 @@ async function startServer() {
 
   app.post('/api/v1/positions/:positionId/close', requireOperatorAuth, async (req, res) => {
     try {
-      const sess = (req as Request & { operatorSession?: ActiveSession }).operatorSession;
+      const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
       const pos = await riskOms.closePosition(
         String(req.params.positionId),
         sess?.actor || 'Owner'
@@ -1314,16 +1402,14 @@ async function startServer() {
   });
 
   app.put('/api/v1/positions/:positionId', requireOperatorAuth, async (req, res) => {
+    const parsed = parseRequestBody(amendPositionSchema, req, res);
+    if (!parsed) return;
     try {
-      const { stopLoss, takeProfit } = req.body as {
-        stopLoss: number | null;
-        takeProfit: number | null;
-      };
-      const sess = (req as Request & { operatorSession?: ActiveSession }).operatorSession;
+      const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
       const pos = await riskOms.amendPosition(
         String(req.params.positionId),
-        stopLoss,
-        takeProfit,
+        parsed.stopLoss,
+        parsed.takeProfit,
         sess?.actor || 'Owner'
       );
       broadcast({ type: 'SNAPSHOT_UPDATED' });
@@ -1340,11 +1426,9 @@ async function startServer() {
       res.status(404).json({ error: 'Strategy not found' });
       return;
     }
-    const { environment } = (req.body ?? {}) as { environment?: BrokerEnvironment };
-    if (environment !== 'DEMO' && environment !== 'LIVE') {
-      res.status(400).json({ error: 'Environment must be DEMO or LIVE' });
-      return;
-    }
+    const parsed = parseRequestBody(strategyToggleSchema, req, res);
+    if (!parsed) return;
+    const { environment } = parsed;
     const idx = strat.armedEnvironments.indexOf(environment);
     if (idx >= 0) {
       strat.armedEnvironments.splice(idx, 1);
@@ -1362,6 +1446,39 @@ async function startServer() {
     store.save();
     broadcast({ type: 'SNAPSHOT_UPDATED' });
     res.json({ strategy: strat });
+  });
+
+  app.post('/api/v1/strategies/:strategyId/lifecycle', requireOperatorAuth, (req, res) => {
+    const strat = store.state.strategies.find((s) => s.strategyId === req.params.strategyId);
+    if (!strat) {
+      res.status(404).json({ error: 'Strategy not found' });
+      return;
+    }
+    const parsed = parseRequestBody(strategyLifecycleTransitionSchema, req, res);
+    if (!parsed) return;
+    try {
+      const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
+      const { strategy, auditEntry } = transitionStrategyLifecycle({
+        strategy: strat,
+        targetStage: parsed.targetStage,
+        actor: sess?.actor || 'Owner',
+        reason: parsed.reason,
+        ownerApprovedLive: parsed.approveLiveByOwner,
+      });
+      store.appendAudit({
+        actor: sess?.actor || 'Owner',
+        domain: 'STRATEGY',
+        environment: 'GLOBAL',
+        action: `STRATEGY_LIFECYCLE_${parsed.targetStage}`,
+        correlationId: strategy.strategyId,
+        summary: `${strategy.strategyId} transitioned to ${parsed.targetStage}: ${parsed.reason}`,
+      });
+      store.save();
+      broadcast({ type: 'SNAPSHOT_UPDATED' });
+      res.json({ strategy, auditEntry });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Lifecycle transition failed' });
+    }
   });
 
   app.post('/api/v1/strategies/:strategyId/auto-execute', requireOperatorAuth, (req, res) => {
@@ -1445,6 +1562,20 @@ async function startServer() {
       startCapitalStream(store.state.activeEnvironment);
     }
 
+    if (!strat.parameterAuditHistory) strat.parameterAuditHistory = [];
+    strat.parameterAuditHistory.unshift({
+      auditId: `sp-aud-${crypto.randomBytes(4).toString('hex')}`,
+      timestamp: new Date().toISOString(),
+      actor: 'Owner',
+      strategyVersion: strat.version,
+      reason: 'Operator strategy parameter/epic configuration update',
+      approvalPolicy: 'OWNER_PARAMETER_GOVERNANCE',
+      previousParameters: prev.parameters,
+      newParameters: { ...strat.parameters },
+      supportingData: `epics=${strat.assignedEpics.join(',')}; resolution=${strat.resolution}`,
+      resultingExpectancyR: null,
+    });
+
     store.state.configRevisions.unshift({
       revisionId: `cfg-${crypto.randomBytes(4).toString('hex')}`,
       scope: 'STRATEGY_PARAMS',
@@ -1482,6 +1613,19 @@ async function startServer() {
     }
     const prev = { ...strat.parameters };
     strat.parameters = { ...strat.defaultParameters };
+    if (!strat.parameterAuditHistory) strat.parameterAuditHistory = [];
+    strat.parameterAuditHistory.unshift({
+      auditId: `sp-aud-${crypto.randomBytes(4).toString('hex')}`,
+      timestamp: new Date().toISOString(),
+      actor: 'Owner',
+      strategyVersion: strat.version,
+      reason: 'Reset parameters to baseline defaults',
+      approvalPolicy: 'OWNER_PARAMETER_GOVERNANCE',
+      previousParameters: prev,
+      newParameters: { ...strat.parameters },
+      supportingData: 'baseline default profile',
+      resultingExpectancyR: null,
+    });
     store.state.configRevisions.unshift({
       revisionId: `cfg-${crypto.randomBytes(4).toString('hex')}`,
       scope: 'STRATEGY_PARAMS',
@@ -1499,24 +1643,12 @@ async function startServer() {
     res.json({ strategy: strat });
   });
 
-  app.post('/api/v1/backtests/run', async (req, res) => {
-    const { strategyId, epic, resolution, initialCapital, riskPerTradePct } = req.body as {
-      strategyId: string;
-      epic: string;
-      resolution: CandleResolution;
-      initialCapital?: number;
-      riskPerTradePct?: number;
-    };
+  app.post('/api/v1/backtests/run', requireOperatorAuth, async (req, res) => {
+    const parsed = parseRequestBody(backtestRunSchema, req, res);
+    if (!parsed) return;
+    const { strategyId, epic, resolution, initialCapital, riskPerTradePct } = parsed;
     const cap = initialCapital ?? 25_000;
     const riskPct = riskPerTradePct ?? 1.0;
-    if (!Number.isFinite(cap) || cap <= 0) {
-      res.status(400).json({ error: 'Initial capital must be a positive number' });
-      return;
-    }
-    if (!Number.isFinite(riskPct) || riskPct <= 0 || riskPct > 25) {
-      res.status(400).json({ error: 'Risk per trade (%) must be between 0.01 and 25' });
-      return;
-    }
     const env = store.state.activeEnvironment;
     if (!capitalAdapter.hasActiveSession(env)) {
       res.status(400).json({
@@ -1553,6 +1685,25 @@ async function startServer() {
       );
       if (result.certification) {
         strat.certification = result.certification;
+        const q = strat.qualification ?? createDefaultQualification(strat);
+        // Backtest certification updates RESEARCH -> BACKTESTED / DEMO_QUALIFIED independently of LIVE!
+        if (!strat.requiresMultiVenue) {
+          if (result.certification.certified) {
+            q.demoQualified = true;
+            q.demoQualifiedAt = q.demoQualifiedAt ?? new Date().toISOString();
+            if (q.stage === 'RESEARCH' || q.stage === 'BACKTESTED') {
+              q.stage = 'DEMO_QUALIFIED';
+              strat.lifecycleStage = 'DEMO_QUALIFIED';
+            }
+            q.lastTransitionReason = `Backtest ${result.backtestId} certified (${result.certification.score}/100); LIVE qualification remains independent`;
+          } else if (q.stage === 'RESEARCH') {
+            q.stage = 'BACKTESTED';
+            strat.lifecycleStage = 'BACKTESTED';
+            q.lastTransitionReason = `Backtest ${result.backtestId} recorded (${result.certification.score}/100); awaiting DEMO qualification`;
+          }
+          q.updatedAt = new Date().toISOString();
+          strat.qualification = q;
+        }
         store.save();
         broadcast({ type: 'SNAPSHOT_UPDATED' });
       }
@@ -1565,11 +1716,10 @@ async function startServer() {
   });
 
   // --- Atheer AI Adaptive Trading Intelligence Engine (ATIE) & Broker Leverage Sync ---
-  app.post('/api/v1/ai/analyze', async (req, res) => {
-    const { epic, resolution } = (req.body ?? {}) as {
-      epic?: string;
-      resolution?: CandleResolution;
-    };
+  app.post('/api/v1/ai/analyze', requireOperatorAuth, async (req, res) => {
+    const parsed = parseRequestBody(atieAnalyzeSchema, req, res);
+    if (!parsed) return;
+    const { epic, resolution } = parsed;
     const env = store.state.activeEnvironment;
     const targetEpic = epic || store.state.instruments[0]?.brokerEpic || '';
     const resChoice: CandleResolution = resolution || 'MINUTE_15';
@@ -1625,37 +1775,69 @@ async function startServer() {
   });
 
   app.post('/api/v1/ai/propose-order', requireOperatorAuth, async (req, res) => {
-    const { epic, direction, size, stopLoss, takeProfit } = (req.body ?? {}) as {
-      epic?: string;
-      direction?: 'BUY' | 'SELL';
-      size?: number;
-      stopLoss?: number;
-      takeProfit?: number;
-    };
+    const parsed = parseRequestBody(aiProposeOrderSchema, req, res);
+    if (!parsed) return;
+    const { epic, direction, size, stopLoss, takeProfit, executeImmediately, idempotencyKey } = parsed;
     const env = store.state.activeEnvironment;
     const account = store.state.accounts.find((a) => a.environment === env);
     const inst = store.state.instruments.find((i) => i.brokerEpic === epic);
-    if (!account || !inst || (direction !== 'BUY' && direction !== 'SELL')) {
-      res.status(400).json({ error: 'Valid epic, direction, and active account required' });
+    if (!account || !inst) {
+      res.status(400).json({ error: 'Valid epic and active account required' });
       return;
     }
-    const requestedSize =
-      typeof size === 'number' && Number.isFinite(size) && size > 0
-        ? size
-        : store.state.tradingDefaults.defaultQuantity;
+    const requestedSize = size ?? store.state.tradingDefaults.defaultQuantity;
+    const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
+
+    if (executeImmediately) {
+      const outcome = await executionOrchestrator.submitIntent({
+        environment: env,
+        accountId: account.accountId,
+        instrumentId: inst.instrumentId,
+        origin: 'AI_AGENT',
+        strategyId: 'ATIE-DECISION-SUPPORT',
+        direction,
+        orderType: 'MARKET',
+        requestedSize,
+        stopLoss,
+        takeProfit,
+        idempotencyKey,
+        actor: sess?.actor || 'ATIE-DECISION-SUPPORT',
+        autoResizeToRecommended: false,
+      });
+      broadcast({ type: 'SNAPSHOT_UPDATED' });
+      res.json(outcome);
+      return;
+    }
+
     const preflight = await riskOms.evaluatePreflight({
       environment: env,
       accountId: account.accountId,
       instrumentId: inst.instrumentId,
-      origin: 'STRATEGY',
+      origin: 'AI_AGENT',
       strategyId: 'ATIE-DECISION-SUPPORT',
       direction,
       orderType: 'MARKET',
       requestedSize,
       stopLoss,
       takeProfit,
+      idempotencyKey,
     });
     res.json({ preflight });
+  });
+
+  app.put('/api/v1/ai/provider', requireOperatorAuth, (req, res) => {
+    const { providerId } = (req.body ?? {}) as { providerId?: string };
+    if (typeof providerId !== 'string' || !providerId) {
+      res.status(400).json({ error: 'providerId is required' });
+      return;
+    }
+    try {
+      const status = aiRegistry.setActiveProvider(providerId);
+      broadcast({ type: 'SNAPSHOT_UPDATED' });
+      res.json({ aiProviderStatus: status });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to switch AI provider' });
+    }
   });
 
   app.post('/api/v1/ai/gemini-brief', requireOperatorAuth, async (req, res) => {
@@ -1685,10 +1867,10 @@ async function startServer() {
         resolution: resChoice,
         account,
       });
-      const brief = await generateGeminiAiBrief(analysis);
+      const brief = await aiRegistry.generateBrief(analysis);
       res.json({ brief, analysisId: analysis.analysisId });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Gemini brief generation failed';
+      const message = err instanceof Error ? err.message : 'AI brief generation failed';
       res.status(message.includes('GEMINI_API_KEY') ? 400 : 502).json({ error: message });
     }
   });
@@ -1821,7 +2003,7 @@ async function startServer() {
       res.status(400).json({ error: 'No account for signal environment' });
       return;
     }
-    const preflight = await riskOms.evaluatePreflight({
+    const outcome = await executionOrchestrator.submitIntent({
       environment: sig.environment,
       accountId: account.accountId,
       instrumentId: sig.instrumentId,
@@ -1832,20 +2014,22 @@ async function startServer() {
       requestedSize: store.state.tradingDefaults.defaultQuantity,
       stopLoss: sig.suggestedStop,
       takeProfit: sig.suggestedTarget,
+      idempotencyKey: `sig-${sig.signalId}`,
+      actor: sig.strategyId,
+      autoResizeToRecommended: false,
     });
-    if (preflight.decision !== 'APPROVE' || !preflight.approvalId) {
+    if (!outcome.command) {
       sig.status = 'RISK_BLOCKED';
       store.save();
       broadcast({ type: 'SNAPSHOT_UPDATED' });
-      res.status(400).json({ error: preflight.reasons.join('; '), preflight });
+      res.status(400).json({ error: outcome.rejectedReasons.join('; '), preflight: outcome.preflight });
       return;
     }
-    const order = await riskOms.executeApprovedOrder(preflight.approvalId, sig.strategyId);
     sig.status = 'EXECUTED';
-    sig.linkedCommandId = order.commandId;
+    sig.linkedCommandId = outcome.command.commandId;
     store.save();
     broadcast({ type: 'SNAPSHOT_UPDATED' });
-    res.json({ signal: sig, order });
+    res.json({ signal: sig, order: outcome.command });
   });
 
   app.post('/api/v1/signals/:signalId/dismiss', requireOperatorAuth, (req, res) => {
@@ -2125,18 +2309,9 @@ async function startServer() {
 
   // --- Emergency Controls, Notifications, Incidents, Backups ---
   app.post('/api/v1/emergency', requireOperatorAuth, async (req, res) => {
-    const { action, epic, strategyId, reason } = req.body as {
-      action:
-        | 'SUSPEND_ALL'
-        | 'RESUME_ALL'
-        | 'CANCEL_WORKING_ORDERS'
-        | 'CLOSE_ALL_POSITIONS'
-        | 'TOGGLE_EPIC_BLOCK'
-        | 'TOGGLE_STRATEGY_BLOCK';
-      epic?: string;
-      strategyId?: string;
-      reason?: string;
-    };
+    const parsed = parseRequestBody(emergencyActionSchema, req, res);
+    if (!parsed) return;
+    const { action, epic, strategyId, reason } = parsed;
 
     const em = store.state.emergency;
     em.lastUpdatedAt = new Date().toISOString();
@@ -2285,6 +2460,9 @@ async function startServer() {
       if (!capitalAdapter.hasActiveSession(env)) return;
 
       const { closedPositions, changed } = await riskOms.reconcileBrokerState(env);
+      const supervisionEvents = await positionSupervision
+        .runSupervisionSweep(env, false)
+        .catch(() => []);
       if (closedPositions.length > 0) {
         broadcast({
           type: 'POSITION_CLOSED',
@@ -2293,7 +2471,7 @@ async function startServer() {
           timestamp: new Date().toISOString(),
         });
       }
-      if (changed || closedPositions.length > 0) {
+      if (changed || closedPositions.length > 0 || supervisionEvents.length > 0) {
         broadcast({ type: 'SNAPSHOT_UPDATED' });
       }
 
@@ -2462,24 +2640,8 @@ async function startServer() {
                 inst.spec.minDealSize,
                 Math.min(store.state.tradingDefaults.defaultQuantity, inst.spec.maxDealSize)
               );
-              let preflight = await riskOms.evaluatePreflight({
-                environment: env,
-                accountId: activeAccount.accountId,
-                instrumentId: inst.instrumentId,
-                origin: 'STRATEGY',
-                strategyId: strat.strategyId,
-                direction: sig.direction,
-                orderType: 'MARKET',
-                requestedSize: initialQty,
-                stopLoss: sig.suggestedStop,
-                takeProfit: sig.suggestedTarget,
-              });
-              if (
-                preflight.decision !== 'APPROVE' &&
-                preflight.recommendedSize >= inst.spec.minDealSize &&
-                preflight.recommendedSize !== initialQty
-              ) {
-                preflight = await riskOms.evaluatePreflight({
+              try {
+                const outcome = await executionOrchestrator.submitIntent({
                   environment: env,
                   accountId: activeAccount.accountId,
                   instrumentId: inst.instrumentId,
@@ -2487,28 +2649,27 @@ async function startServer() {
                   strategyId: strat.strategyId,
                   direction: sig.direction,
                   orderType: 'MARKET',
-                  requestedSize: preflight.recommendedSize,
+                  requestedSize: initialQty,
                   stopLoss: sig.suggestedStop,
                   takeProfit: sig.suggestedTarget,
+                  idempotencyKey: `auto-sig-${sig.signalId}`,
+                  actor: strat.strategyId,
+                  autoResizeToRecommended: true,
                 });
-              }
-
-              if (preflight.decision === 'APPROVE' && preflight.approvalId) {
-                try {
-                  const order = await riskOms.executeApprovedOrder(preflight.approvalId, strat.strategyId);
+                if (outcome.command) {
                   sig.status = 'EXECUTED';
-                  sig.linkedCommandId = order.commandId;
+                  sig.linkedCommandId = outcome.command.commandId;
                   store.pushNotification({
                     category: 'STRATEGY',
                     severity: 'INFO',
                     environment: env,
                     title: `Auto-Executed ${strat.strategyId}`,
-                    message: `${sig.direction} ${order.size} ${sig.brokerEpic} @ ${order.executedPrice ?? order.requestedPrice}`,
+                    message: `${sig.direction} ${outcome.command.size} ${sig.brokerEpic} @ ${outcome.command.executedPrice ?? outcome.command.requestedPrice}`,
                   });
-                } catch {
+                } else {
                   sig.status = 'RISK_BLOCKED';
                 }
-              } else {
+              } catch {
                 sig.status = 'RISK_BLOCKED';
               }
             }
@@ -2672,40 +2833,24 @@ async function startServer() {
             executionStatus = 'DISARMED_WAIT';
             summary = 'Actionable ATIE setup waiting for owner LIVE arming confirmation.';
           } else {
-            let preflight = await riskOms.evaluatePreflight({
-              environment: env,
-              accountId: activeAccount.accountId,
-              instrumentId: inst.instrumentId,
-              origin: 'STRATEGY',
-              strategyId: 'ATIE-AUTO',
-              direction: analysis.proposal.direction,
-              orderType: 'MARKET',
-              requestedSize: analysis.proposal.suggestedSize,
-              stopLoss: analysis.proposal.stopLoss,
-              takeProfit: analysis.proposal.takeProfit,
-            });
-            if (
-              preflight.decision !== 'APPROVE' &&
-              preflight.recommendedSize >= inst.spec.minDealSize &&
-              preflight.recommendedSize !== analysis.proposal.suggestedSize
-            ) {
-              preflight = await riskOms.evaluatePreflight({
+            try {
+              const outcome = await executionOrchestrator.submitIntent({
                 environment: env,
                 accountId: activeAccount.accountId,
                 instrumentId: inst.instrumentId,
-                origin: 'STRATEGY',
+                origin: 'ATIE_AUTONOMOUS',
                 strategyId: 'ATIE-AUTO',
                 direction: analysis.proposal.direction,
                 orderType: 'MARKET',
-                requestedSize: preflight.recommendedSize,
+                requestedSize: analysis.proposal.suggestedSize,
                 stopLoss: analysis.proposal.stopLoss,
                 takeProfit: analysis.proposal.takeProfit,
+                idempotencyKey: `atie-${analysis.analysisId}`,
+                actor: 'ATIE-AUTO',
+                autoResizeToRecommended: true,
               });
-            }
-
-            if (preflight.decision === 'APPROVE' && preflight.approvalId) {
-              try {
-                const order = await riskOms.executeApprovedOrder(preflight.approvalId, 'ATIE-AUTO');
+              if (outcome.command) {
+                const order = outcome.command;
                 executionStatus = 'EXECUTED';
                 linkedCommandId = order.commandId;
                 executed += 1;
@@ -2717,13 +2862,13 @@ async function startServer() {
                   title: `ATIE Auto-Trade: ${order.direction} ${epic}`,
                   message: summary,
                 });
-              } catch (err) {
+              } else {
                 executionStatus = 'RISK_BLOCKED';
-                summary = err instanceof Error ? err.message : 'Broker order submission failed';
+                summary = `Risk Preflight blocked: ${outcome.rejectedReasons.join('; ') || 'Risk limit'}`;
               }
-            } else {
+            } catch (err) {
               executionStatus = 'RISK_BLOCKED';
-              summary = `Risk Preflight blocked: ${preflight.reasons.join('; ') || 'Risk limit'}`;
+              summary = err instanceof Error ? err.message : 'Broker order submission failed';
             }
           }
         }

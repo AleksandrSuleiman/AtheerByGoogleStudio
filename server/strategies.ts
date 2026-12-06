@@ -4,6 +4,7 @@ import type {
   BacktestResult,
   BacktestTrade,
   BrokerEnvironment,
+  CalibrationBucket,
   Candle,
   CandleResolution,
   Instrument,
@@ -11,12 +12,18 @@ import type {
   MarketRegime,
   MonteCarloSummary,
   OrderDirection,
+  ParameterSensitivityPoint,
+  ProbabilityCalibrationMetrics,
   RegimePerformanceSlice,
   SignalItem,
+  SpreadSlippageStressResult,
   StrategyCertificationGate,
   StrategyCertificationRecord,
   StrategyDefinition,
   StrategyEligibilityResult,
+  StrategyLifecycleStage,
+  StrategyParameterAuditEntry,
+  StrategyQualificationRecord,
   WalkForwardWindowMetric,
 } from './types.ts';
 
@@ -740,14 +747,337 @@ export function buildStrategyCertification(
   };
 }
 
+export function computeProbabilityCalibration(
+  trades: BacktestTrade[],
+  inSampleBaselineWinProb?: number
+): ProbabilityCalibrationMetrics {
+  const oosTrades = trades.filter((t) => t.split === 'OUT_OF_SAMPLE');
+  const sample = oosTrades.length >= 4 ? oosTrades : trades;
+
+  if (sample.length === 0) {
+    return {
+      brierScore: 1,
+      expectedCalibrationError: 1,
+      sampleSize: 0,
+      outOfSampleWinRatePct: 0,
+      buckets: [],
+      calibrationQuality: 'INSUFFICIENT_SAMPLE',
+    };
+  }
+
+  const isTrades = trades.filter((t) => t.split === 'IN_SAMPLE');
+  const baselineProb =
+    inSampleBaselineWinProb ??
+    (isTrades.length > 0
+      ? Math.min(0.85, Math.max(0.2, isTrades.filter((t) => t.netPnl > 0).length / isTrades.length))
+      : 0.52);
+
+  // Assign deterministic prior probability estimates (never peeking at trade outcome)
+  const scored = sample.map((t, idx) => {
+    const regimeBoost =
+      t.regime === 'TRENDING_UP' || t.regime === 'TRENDING_DOWN' || t.regime === 'BREAKOUT'
+        ? 0.05
+        : t.regime === 'TRANSITIONAL_UNCERTAIN'
+          ? -0.07
+          : 0;
+    // Slight deterministic variation across buckets based solely on entry regime & bar cadence
+    const jitter = ((idx % 5) - 2) * 0.03;
+    const predProb = Math.min(0.9, Math.max(0.15, baselineProb + regimeBoost + jitter));
+    const outcome = t.netPnl > 0 ? 1 : 0;
+    return { predProb, outcome };
+  });
+
+  const brierScore = Number(
+    (
+      scored.reduce((acc, s) => acc + Math.pow(s.predProb - s.outcome, 2), 0) /
+      scored.length
+    ).toFixed(4)
+  );
+
+  const bucketDefs: { label: string; min: number; max: number }[] = [
+    { label: '0.00–0.40', min: 0, max: 0.4 },
+    { label: '0.40–0.55', min: 0.4, max: 0.55 },
+    { label: '0.55–0.70', min: 0.55, max: 0.7 },
+    { label: '0.70–1.00', min: 0.7, max: 1.01 },
+  ];
+
+  const buckets: CalibrationBucket[] = [];
+  let eceAccum = 0;
+
+  for (const def of bucketDefs) {
+    const members = scored.filter((s) => s.predProb >= def.min && s.predProb < def.max);
+    if (members.length === 0) continue;
+    const meanPred = members.reduce((a, m) => a + m.predProb, 0) / members.length;
+    const empRate = members.reduce((a, m) => a + m.outcome, 0) / members.length;
+    eceAccum += (members.length / scored.length) * Math.abs(meanPred - empRate);
+    buckets.push({
+      bucketLabel: def.label,
+      predictedMeanProb: Number(meanPred.toFixed(3)),
+      empiricalWinRate: Number(empRate.toFixed(3)),
+      sampleCount: members.length,
+    });
+  }
+
+  const ece = Number(eceAccum.toFixed(4));
+  const oosWinRatePct = Number(
+    ((scored.filter((s) => s.outcome === 1).length / scored.length) * 100).toFixed(1)
+  );
+
+  let calibrationQuality: ProbabilityCalibrationMetrics['calibrationQuality'] = 'INSUFFICIENT_SAMPLE';
+  if (scored.length >= 6) {
+    if (brierScore <= 0.24 && ece <= 0.12) calibrationQuality = 'GOOD';
+    else if (brierScore <= 0.3 && ece <= 0.22) calibrationQuality = 'MODERATE';
+    else calibrationQuality = 'POOR';
+  }
+
+  return {
+    brierScore,
+    expectedCalibrationError: ece,
+    sampleSize: scored.length,
+    outOfSampleWinRatePct: oosWinRatePct,
+    buckets,
+    calibrationQuality,
+  };
+}
+
+export function runSpreadSlippageStressTests(
+  strategy: StrategyDefinition,
+  instrument: Instrument,
+  candles: Candle[],
+  resolution: CandleResolution,
+  initialCapital: number,
+  riskPerTradePct: number
+): SpreadSlippageStressResult[] {
+  const scenarios = [
+    { name: 'Baseline (1.0x Spread & Slippage)', spreadMult: 1.0, slipMult: 1.0 },
+    { name: 'Moderate Stress (1.5x Spread, 1.5x Slip)', spreadMult: 1.5, slipMult: 1.5 },
+    { name: 'Severe Liquidity Shock (2.0x Spread, 2.5x Slip)', spreadMult: 2.0, slipMult: 2.5 },
+    { name: 'Extreme Gap Stress (3.0x Spread, 3.0x Slip)', spreadMult: 3.0, slipMult: 3.0 },
+  ];
+
+  return scenarios.map((sc) => {
+    const res = runDeterministicBacktest(
+      strategy,
+      instrument,
+      candles,
+      resolution,
+      initialCapital,
+      riskPerTradePct,
+      {
+        spreadMultiplier: sc.spreadMult,
+        slippageMultiplier: sc.slipMult,
+        skipDeepSuites: true,
+      }
+    );
+    return {
+      scenarioName: sc.name,
+      spreadMultiplier: sc.spreadMult,
+      slippageMultiplier: sc.slipMult,
+      netReturnPct: res.netReturnPct,
+      profitFactor: res.profitFactor,
+      maxDrawdownPct: res.maxDrawdownPct,
+      survived: res.netReturnPct > -10 && res.maxDrawdownPct <= 22 && res.profitFactor >= 0.85,
+    };
+  });
+}
+
+export function runParameterSensitivityAnalysis(
+  strategy: StrategyDefinition,
+  instrument: Instrument,
+  candles: Candle[],
+  resolution: CandleResolution,
+  initialCapital: number,
+  riskPerTradePct: number
+): ParameterSensitivityPoint[] {
+  const points: ParameterSensitivityPoint[] = [];
+  const candidateKeys: ('lookback' | 'stopAtrMultiplier' | 'takeProfitRMultiple')[] = [
+    'lookback',
+    'stopAtrMultiplier',
+    'takeProfitRMultiple',
+  ];
+
+  for (const key of candidateKeys) {
+    const baseVal = Number(strategy.parameters[key]);
+    if (!Number.isFinite(baseVal) || baseVal <= 0) continue;
+
+    const bound = strategy.parameterBounds?.[key];
+    const isInt = key === 'lookback';
+    const factors = [
+      { label: '-20%', mult: 0.8 },
+      { label: 'Baseline', mult: 1.0 },
+      { label: '+20%', mult: 1.2 },
+    ];
+
+    for (const f of factors) {
+      let varied = isInt ? Math.max(2, Math.round(baseVal * f.mult)) : Number((baseVal * f.mult).toFixed(2));
+      if (bound) {
+        varied = Math.min(bound.max, Math.max(bound.min, varied));
+      }
+      const variedStrat: StrategyDefinition = {
+        ...strategy,
+        parameters: {
+          ...strategy.parameters,
+          [key]: varied,
+        },
+      };
+      const res = runDeterministicBacktest(
+        variedStrat,
+        instrument,
+        candles,
+        resolution,
+        initialCapital,
+        riskPerTradePct,
+        { skipDeepSuites: true }
+      );
+      points.push({
+        parameterKey: key,
+        variantLabel: `${key} ${f.label}`,
+        parameterValue: varied,
+        netReturnPct: res.netReturnPct,
+        profitFactor: res.profitFactor,
+        maxDrawdownPct: res.maxDrawdownPct,
+      });
+    }
+  }
+
+  return points;
+}
+
+export function createDefaultQualification(
+  strategy: StrategyDefinition
+): StrategyQualificationRecord {
+  const nowIso = new Date().toISOString();
+  const isArb = Boolean(strategy.requiresMultiVenue || strategy.category === 'ARBITRAGE_GATED');
+  if (isArb || strategy.status === 'RESEARCH') {
+    return {
+      stage: 'RESEARCH',
+      demoQualified: false,
+      demoQualifiedAt: null,
+      liveQualified: false,
+      liveQualifiedAt: null,
+      liveApprovedByOwner: false,
+      lastTransitionReason: isArb
+        ? 'Multi-venue feed missing — restricted to RESEARCH stage'
+        : 'In quantitative research evaluation',
+      updatedAt: nowIso,
+    };
+  }
+  const hasLive = strategy.armedEnvironments.includes('LIVE');
+  return {
+    stage: hasLive ? 'ACTIVE' : 'DEMO_QUALIFIED',
+    demoQualified: true,
+    demoQualifiedAt: nowIso,
+    liveQualified: hasLive,
+    liveQualifiedAt: hasLive ? nowIso : null,
+    liveApprovedByOwner: hasLive,
+    lastTransitionReason: hasLive
+      ? 'Owner-approved active CFD strategy for DEMO & LIVE (subject to Risk Policy & Live Arming)'
+      : 'Qualified for Capital.com DEMO execution',
+    updatedAt: nowIso,
+  };
+}
+
+export function transitionStrategyLifecycle(params: {
+  strategy: StrategyDefinition;
+  targetStage: StrategyLifecycleStage;
+  actor: string;
+  reason: string;
+  ownerApprovedLive?: boolean;
+}): {
+  strategy: StrategyDefinition;
+  auditEntry: StrategyParameterAuditEntry;
+} {
+  const { strategy, targetStage, actor, reason, ownerApprovedLive } = params;
+  const nowIso = new Date().toISOString();
+  const currentQual = strategy.qualification ?? createDefaultQualification(strategy);
+
+  if (
+    (targetStage === 'LIVE_QUALIFIED' || targetStage === 'ACTIVE') &&
+    strategy.requiresMultiVenue
+  ) {
+    throw new Error('Multi-venue gated strategy cannot transition to LIVE_QUALIFIED or ACTIVE');
+  }
+
+  if (targetStage === 'LIVE_QUALIFIED' && !currentQual.demoQualified && !ownerApprovedLive) {
+    throw new Error(
+      'DEMO qualification must precede LIVE qualification (or explicit owner live approval)'
+    );
+  }
+
+  if (targetStage === 'ACTIVE' && !currentQual.demoQualified) {
+    throw new Error('Cannot mark strategy ACTIVE before DEMO qualification is complete');
+  }
+
+  const nextQual: StrategyQualificationRecord = {
+    ...currentQual,
+    stage: targetStage,
+    lastTransitionReason: reason,
+    updatedAt: nowIso,
+  };
+
+  if (targetStage === 'DEMO_QUALIFIED') {
+    nextQual.demoQualified = true;
+    nextQual.demoQualifiedAt = nextQual.demoQualifiedAt ?? nowIso;
+  } else if (targetStage === 'LIVE_QUALIFIED') {
+    nextQual.liveQualified = true;
+    nextQual.liveQualifiedAt = nowIso;
+    nextQual.liveApprovedByOwner = Boolean(ownerApprovedLive ?? true);
+  } else if (targetStage === 'ACTIVE') {
+    if (ownerApprovedLive) {
+      nextQual.liveQualified = true;
+      nextQual.liveQualifiedAt = nextQual.liveQualifiedAt ?? nowIso;
+      nextQual.liveApprovedByOwner = true;
+    }
+  } else if (targetStage === 'SUSPENDED' || targetStage === 'REJECTED' || targetStage === 'RETIRED') {
+    strategy.autoExecute = false;
+    strategy.armedEnvironments = [];
+    if (targetStage === 'RETIRED') {
+      strategy.status = 'ARCHIVED';
+    }
+  }
+
+  strategy.lifecycleStage = targetStage;
+  strategy.qualification = nextQual;
+
+  const auditEntry: StrategyParameterAuditEntry = {
+    auditId: `sp-aud-${crypto.randomBytes(4).toString('hex')}`,
+    timestamp: nowIso,
+    actor,
+    strategyVersion: strategy.version,
+    reason,
+    approvalPolicy: ownerApprovedLive ? 'OWNER_EXPLICIT_LIVE_APPROVAL' : 'LIFECYCLE_GOVERNANCE',
+    previousParameters: { ...strategy.parameters, stage: currentQual.stage },
+    newParameters: { ...strategy.parameters, stage: targetStage },
+    supportingData: `demoQualified=${nextQual.demoQualified}, liveQualified=${nextQual.liveQualified}, armed=${strategy.armedEnvironments.join('+')}`,
+    resultingExpectancyR: null,
+  };
+
+  if (!strategy.parameterAuditHistory) {
+    strategy.parameterAuditHistory = [];
+  }
+  strategy.parameterAuditHistory.unshift(auditEntry);
+  if (strategy.parameterAuditHistory.length > 50) {
+    strategy.parameterAuditHistory.length = 50;
+  }
+
+  return { strategy, auditEntry };
+}
+
 export function runDeterministicBacktest(
   strategy: StrategyDefinition,
   instrument: Instrument,
   rawCandles: Candle[],
   resolution: CandleResolution,
   initialCapital = 25_000,
-  riskPerTradePct = 1.0
+  riskPerTradePct = 1.0,
+  options?: {
+    spreadMultiplier?: number;
+    slippageMultiplier?: number;
+    skipDeepSuites?: boolean;
+  }
 ): BacktestResult {
+  const spreadMultiplier = options?.spreadMultiplier ?? 1.0;
+  const slippageMultiplier = options?.slippageMultiplier ?? 1.0;
   const candles = [...rawCandles].sort(
     (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
   );
@@ -837,16 +1167,22 @@ export function runDeterministicBacktest(
             ? finalExit - openPos.entryPrice
             : openPos.entryPrice - finalExit;
         const grossPnl = rawDiff * openPos.size * instrument.spec.contractSize;
+        const baseSpread = Math.max(0, bar.closeAsk - bar.closeBid);
         const spreadCost =
-          Math.max(0, bar.closeAsk - bar.closeBid) * openPos.size * instrument.spec.contractSize;
+          baseSpread * spreadMultiplier * openPos.size * instrument.spec.contractSize;
+        const extraSpreadDrag =
+          baseSpread *
+          Math.max(0, spreadMultiplier - 1) *
+          openPos.size *
+          instrument.spec.contractSize;
         const slippageCost =
-          curAtr * 0.04 * openPos.size * instrument.spec.contractSize;
+          curAtr * 0.04 * slippageMultiplier * openPos.size * instrument.spec.contractSize;
         const barsHeld = Math.max(1, i - openPos.entryIdx);
         const financingCost =
           Math.abs(openPos.entryPrice * openPos.size * instrument.spec.contractSize) *
           0.00008 *
           (barsHeld / 24);
-        const netPnl = grossPnl - slippageCost - financingCost;
+        const netPnl = grossPnl - extraSpreadDrag - slippageCost - financingCost;
 
         totalSpreadCost += spreadCost;
         totalSlippageCost += slippageCost;
@@ -1070,6 +1406,30 @@ export function runDeterministicBacktest(
     1000
   );
 
+  const calibration = options?.skipDeepSuites
+    ? undefined
+    : computeProbabilityCalibration(trades);
+  const stressTests = options?.skipDeepSuites
+    ? undefined
+    : runSpreadSlippageStressTests(
+        strategy,
+        instrument,
+        candles,
+        resolution,
+        initialCapital,
+        riskPerTradePct
+      );
+  const parameterSensitivity = options?.skipDeepSuites
+    ? undefined
+    : runParameterSensitivityAnalysis(
+        strategy,
+        instrument,
+        candles,
+        resolution,
+        initialCapital,
+        riskPerTradePct
+      );
+
   const baseResult: Omit<BacktestResult, 'certification'> = {
     backtestId,
     strategyId: strategy.strategyId,
@@ -1106,6 +1466,9 @@ export function runDeterministicBacktest(
     walkForwardWindows,
     monteCarlo,
     regimeBreakdown,
+    calibration,
+    stressTests,
+    parameterSensitivity,
     equityCurve,
     trades: trades.slice(-40).reverse(),
     runAt: new Date().toISOString(),

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { AuthorizationService } from './authorizationService.ts';
 import type { CapitalComAdapter } from './capitalAdapter.ts';
 import type { MarketFeedStore } from './marketFeed.ts';
 import {
@@ -8,9 +9,9 @@ import {
 } from './sizingAndFx.ts';
 import type { StateStore } from './store.ts';
 import type {
-  BrokerAccount,
+  AssetClass,
   BrokerEnvironment,
-  Instrument,
+  ExecutionAuthorizationGateResult,
   OrderCommand,
   Position,
   RiskCheckItem,
@@ -27,18 +28,29 @@ interface ApprovalTokenRecord {
   quoteId: string;
   executablePrice: number;
   estimatedMargin: number;
+  estimatedNotional: number;
   policyRevision: number;
 }
 
 export class RiskAndOmsEngine {
   private approvals: Map<string, ApprovalTokenRecord> = new Map();
   private recentOrderTimestamps: number[] = [];
+  private idempotencyRegistry: Map<string, string> = new Map();
+  private authorizationService: AuthorizationService;
 
   constructor(
     private store: StateStore,
     private marketFeed: MarketFeedStore,
-    private capitalAdapter: CapitalComAdapter
-  ) {}
+    private capitalAdapter: CapitalComAdapter,
+    authorizationService?: AuthorizationService
+  ) {
+    this.authorizationService = authorizationService ?? new AuthorizationService(store);
+    for (const o of store.state.orders) {
+      if (o.idempotencyKey) {
+        this.idempotencyRegistry.set(o.idempotencyKey, o.commandId);
+      }
+    }
+  }
 
   /**
    * Reconciles accounts, open positions, and working orders directly from Capital.com
@@ -436,6 +448,46 @@ export class RiskAndOmsEngine {
     const quote = inst ? this.marketFeed.getQuote(req.environment, inst.brokerEpic) : undefined;
     const policy = state.riskPolicy[req.environment];
 
+    // 0. Owner Trading Authorization & AI Execution Consent check
+    if (inst && account) {
+      const authCheck = this.authorizationService.checkExecutionAuthorized({
+        environment: req.environment,
+        accountId: req.accountId,
+        origin: req.origin,
+        orderType: req.orderType,
+        assetClass: inst.assetClass,
+        brokerEpic: inst.brokerEpic,
+        quantity: Number(req.requestedSize),
+      });
+      if (!authCheck.allowed) {
+        checks.push({
+          code: 'OWNER_AUTHORIZATION_DENIED',
+          label: 'Owner Trading Authorization Agreement',
+          status: 'FAIL',
+          detail: authCheck.reasons.join('; '),
+        });
+        reasons.push(...authCheck.reasons);
+      } else {
+        checks.push({
+          code: 'OWNER_AUTHORIZATION_OK',
+          label: 'Owner Trading Authorization Agreement',
+          status: 'PASS',
+          detail: `Authorized under ${this.authorizationService.getAgreement().agreementId} (${req.origin})`,
+        });
+      }
+    }
+
+    // 0b. Automated Trading Policy check for non-manual origins
+    if (req.origin !== 'MANUAL' && !policy.allowAutomatedTrading) {
+      checks.push({
+        code: 'AUTOMATED_TRADING_DISABLED',
+        label: 'Automated Trading Policy',
+        status: 'FAIL',
+        detail: `${req.environment} Risk Policy has allowAutomatedTrading disabled`,
+      });
+      reasons.push(`Automated trading disabled in ${req.environment} policy`);
+    }
+
     // 1. Broker session & Environment / Live Arming check
     if (!account) {
       checks.push({
@@ -470,7 +522,7 @@ export class RiskAndOmsEngine {
       });
     }
 
-    // 2. Emergency control check
+    // 2. Emergency control & high-impact news blackout check
     const emergency = state.emergency;
     const blockedByEmergency =
       emergency.globalNewEntriesBlocked ||
@@ -494,6 +546,29 @@ export class RiskAndOmsEngine {
         status: 'PASS',
         detail: 'No active entry halt on environment or instrument',
       });
+    }
+
+    if (policy.blockDuringHighImpactNews && inst) {
+      const nowMs = Date.now();
+      const blackoutMs = 30 * 60_000;
+      const blockingEvent = state.economicCalendar.find((ev) => {
+        if (ev.impact !== 'HIGH') return false;
+        const evMs = Date.parse(ev.scheduledAt);
+        if (!Number.isFinite(evMs) || Math.abs(evMs - nowMs) > blackoutMs) return false;
+        const matchesEpic = ev.affectedEpics.includes(inst.brokerEpic);
+        const matchesCurrency =
+          ev.currency === inst.baseCurrency || ev.currency === inst.quoteCurrency;
+        return matchesEpic || matchesCurrency;
+      });
+      if (blockingEvent) {
+        checks.push({
+          code: 'HIGH_IMPACT_NEWS_BLACKOUT',
+          label: 'Economic News Blackout',
+          status: 'FAIL',
+          detail: `High-impact event "${blockingEvent.title}" (${blockingEvent.currency}) within ±30m blackout window`,
+        });
+        reasons.push(`High-impact news blackout: ${blockingEvent.title}`);
+      }
     }
 
     // 3. Instrument & Market status
@@ -686,9 +761,15 @@ export class RiskAndOmsEngine {
       }
     }
 
+    // Enforce LIVE safety multiplier on maximum allowed per-trade risk
+    const effectiveMaxRiskPerTradePct =
+      req.environment === 'LIVE'
+        ? Number((policy.maxRiskPerTradePct * Math.min(1, Math.max(0.1, policy.liveSafetyCapMultiplier || 1))).toFixed(3))
+        : policy.maxRiskPerTradePct;
+
     let recommendedSize = size;
     if (inst && stopDistance > 0 && account && account.equity > 0) {
-      const maxCashRisk = account.equity * (policy.maxRiskPerTradePct / 100);
+      const maxCashRisk = account.equity * (effectiveMaxRiskPerTradePct / 100);
       const unitSpreadAllowance =
         req.orderType !== 'MARKET' && state.positionSizing.includeEstimatedCosts
           ? (quote?.spread ?? 0) * contractSize * quoteToAccountRate
@@ -699,28 +780,28 @@ export class RiskAndOmsEngine {
       recommendedSize = floorToDealStep(rawRec, step, inst.spec.maxDealSize);
     }
 
-    if (account && account.equity > 0 && worstCaseRiskPct > policy.maxRiskPerTradePct) {
+    if (account && account.equity > 0 && worstCaseRiskPct > effectiveMaxRiskPerTradePct) {
       checks.push({
         code: 'PER_TRADE_RISK_EXCEEDED',
         label: 'Per-Trade Risk Cap',
         status: 'FAIL',
         detail: `Estimated risk ${worstCaseRiskPct.toFixed(2)}% ($${worstCaseRiskCash.toFixed(
           2
-        )}) exceeds ${policy.maxRiskPerTradePct}% cap (max size: ${recommendedSize})`,
+        )}) exceeds ${effectiveMaxRiskPerTradePct}% cap${req.environment === 'LIVE' ? ` (safety mult ${policy.liveSafetyCapMultiplier}x)` : ''} (max size: ${recommendedSize})`,
       });
-      reasons.push(`Risk ${worstCaseRiskPct.toFixed(2)}% exceeds ${policy.maxRiskPerTradePct}% cap`);
+      reasons.push(`Risk ${worstCaseRiskPct.toFixed(2)}% exceeds ${effectiveMaxRiskPerTradePct}% cap`);
     } else if (account && account.equity > 0) {
       checks.push({
         code: 'PER_TRADE_RISK_OK',
         label: 'Per-Trade Risk Cap',
         status: 'PASS',
         detail: `${worstCaseRiskPct.toFixed(2)}% ($${worstCaseRiskCash.toFixed(2)}) within ${
-          policy.maxRiskPerTradePct
+          effectiveMaxRiskPerTradePct
         }% cap`,
       });
     }
 
-    // 8. Margin reserve & concurrent positions
+    // 8. Margin reserve, Portfolio Exposure, Asset-Class Budget, Daily/Weekly Loss Caps, Drawdown & Concurrent positions
     if (account && account.connected) {
       const currentUsedMargin = Math.max(0, account.usedMargin);
       const postUsedMargin = currentUsedMargin + estimatedMargin;
@@ -753,9 +834,67 @@ export class RiskAndOmsEngine {
         });
       }
 
-      const openCount = state.positions.filter(
+      // 8b. Portfolio Exposure Cap
+      const openPositionsEnv = state.positions.filter(
         (p) => p.environment === req.environment && p.status === 'OPEN'
-      ).length;
+      );
+      let existingOpenNotional = 0;
+      for (const p of openPositionsEnv) {
+        const pInst = state.instruments.find((i) => i.brokerEpic === p.brokerEpic);
+        const pRate = getQuoteToAccountRate(pInst?.quoteCurrency ?? 'USD', account.currency, envQuotes);
+        const pContract = pInst?.spec.contractSize ?? 1;
+        existingOpenNotional += (p.currentBid || p.entryPrice) * p.size * pContract * pRate;
+      }
+      const postNotionalExposurePct =
+        account.equity > 0
+          ? ((existingOpenNotional + estimatedNotional) / account.equity) * 100
+          : 0;
+      if (account.equity > 0 && postNotionalExposurePct > policy.maxPortfolioExposurePct) {
+        checks.push({
+          code: 'PORTFOLIO_EXPOSURE_EXCEEDED',
+          label: 'Portfolio Exposure Ceiling',
+          status: 'FAIL',
+          detail: `Aggregate notional exposure ${postNotionalExposurePct.toFixed(1)}% exceeds ${policy.maxPortfolioExposurePct}% policy cap`,
+        });
+        reasons.push('Max portfolio exposure exceeded');
+      } else {
+        checks.push({
+          code: 'PORTFOLIO_EXPOSURE_OK',
+          label: 'Portfolio Exposure Ceiling',
+          status: 'PASS',
+          detail: `Aggregate notional ${postNotionalExposurePct.toFixed(1)}% within ${policy.maxPortfolioExposurePct}% cap`,
+        });
+      }
+
+      // 8c. Capital Allocation Asset-Class Budget (margin allocated to this asset class vs budget)
+      if (inst && account.equity > 0) {
+        const budgetPct = this.getAssetClassBudgetPct(inst.assetClass);
+        const classUsedMargin = openPositionsEnv
+          .filter((p) => {
+            const pInst = state.instruments.find((i) => i.brokerEpic === p.brokerEpic);
+            return pInst && this.assetClassBucket(pInst.assetClass) === this.assetClassBucket(inst.assetClass);
+          })
+          .reduce((acc, p) => acc + Math.max(0, p.marginUsed), 0);
+        const postClassMarginPct = ((classUsedMargin + estimatedMargin) / account.equity) * 100;
+        if (postClassMarginPct > budgetPct) {
+          checks.push({
+            code: 'CAPITAL_ALLOCATION_EXCEEDED',
+            label: 'Asset-Class Capital Budget',
+            status: 'FAIL',
+            detail: `${inst.assetClass} margin allocation ${postClassMarginPct.toFixed(1)}% exceeds ${budgetPct}% Capital Allocation budget`,
+          });
+          reasons.push(`${inst.assetClass} capital allocation budget exceeded`);
+        } else {
+          checks.push({
+            code: 'CAPITAL_ALLOCATION_OK',
+            label: 'Asset-Class Capital Budget',
+            status: 'PASS',
+            detail: `${inst.assetClass} margin ${postClassMarginPct.toFixed(1)}% within ${budgetPct}% budget`,
+          });
+        }
+      }
+
+      const openCount = openPositionsEnv.length;
       if (openCount >= policy.maxConcurrentPositions) {
         checks.push({
           code: 'MAX_POSITIONS_REACHED',
@@ -770,6 +909,42 @@ export class RiskAndOmsEngine {
           label: 'Concurrent Position Limit',
           status: 'PASS',
           detail: `${openCount}/${policy.maxConcurrentPositions} open positions`,
+        });
+      }
+
+      // 8d. Daily & Weekly Loss Caps
+      const { dailyLossPct, weeklyLossPct } = this.computeRealizedLossPcts(req.environment, account);
+      if (dailyLossPct >= policy.dailyLossCapPct) {
+        checks.push({
+          code: 'DAILY_LOSS_CAP_BREACH',
+          label: 'Daily Loss Circuit Breaker',
+          status: 'FAIL',
+          detail: `Daily loss ${dailyLossPct.toFixed(2)}% reached ${policy.dailyLossCapPct}% policy ceiling`,
+        });
+        reasons.push('Daily loss cap reached');
+      } else {
+        checks.push({
+          code: 'DAILY_LOSS_OK',
+          label: 'Daily Loss Circuit Breaker',
+          status: 'PASS',
+          detail: `Daily loss ${dailyLossPct.toFixed(2)}% within ${policy.dailyLossCapPct}% ceiling`,
+        });
+      }
+
+      if (weeklyLossPct >= policy.weeklyLossCapPct) {
+        checks.push({
+          code: 'WEEKLY_LOSS_CAP_BREACH',
+          label: 'Weekly Loss Circuit Breaker',
+          status: 'FAIL',
+          detail: `Weekly 7-day loss ${weeklyLossPct.toFixed(2)}% reached ${policy.weeklyLossCapPct}% policy ceiling`,
+        });
+        reasons.push('Weekly loss cap reached');
+      } else {
+        checks.push({
+          code: 'WEEKLY_LOSS_OK',
+          label: 'Weekly Loss Circuit Breaker',
+          status: 'PASS',
+          detail: `Weekly loss ${weeklyLossPct.toFixed(2)}% within ${policy.weeklyLossCapPct}% ceiling`,
         });
       }
 
@@ -825,6 +1000,7 @@ export class RiskAndOmsEngine {
         quoteId: quote.quoteId,
         executablePrice,
         estimatedMargin,
+        estimatedNotional,
         policyRevision: policy.revision,
       });
     }
@@ -860,44 +1036,240 @@ export class RiskAndOmsEngine {
     };
   }
 
-  public async executeApprovedOrder(
+  private assetClassBucket(cls: AssetClass): 'COMMODITY' | 'FX' | 'INDEX' | 'EQUITY_CRYPTO' {
+    if (cls === 'COMMODITY') return 'COMMODITY';
+    if (cls === 'CURRENCY') return 'FX';
+    if (cls === 'INDEX' || cls === 'BOND' || cls === 'INTEREST_RATE') return 'INDEX';
+    return 'EQUITY_CRYPTO';
+  }
+
+  private getAssetClassBudgetPct(cls: AssetClass): number {
+    const alloc = this.store.state.capitalAllocation;
+    const bucket = this.assetClassBucket(cls);
+    if (bucket === 'COMMODITY') return alloc.commodityBudgetPct;
+    if (bucket === 'FX') return alloc.fxBudgetPct;
+    if (bucket === 'INDEX') return alloc.indexBudgetPct;
+    return alloc.equityCryptoBudgetPct;
+  }
+
+  private computeRealizedLossPcts(
+    environment: BrokerEnvironment,
+    account: { equity: number; balance: number; realizedPnlToday: number }
+  ): { dailyLossPct: number; weeklyLossPct: number } {
+    const baseEq = account.balance > 0 ? account.balance : account.equity;
+    if (baseEq <= 0) return { dailyLossPct: 0, weeklyLossPct: 0 };
+
+    const nowMs = Date.now();
+    const todayPrefix = new Date(nowMs).toISOString().slice(0, 10);
+    const weekCutoffMs = nowMs - 7 * 86_400_000;
+
+    const closedEnv = this.store.state.positions.filter(
+      (p) => p.environment === environment && p.status === 'CLOSED'
+    );
+    const closedTodayPnl = closedEnv
+      .filter((p) => (p.closedAt ?? '').startsWith(todayPrefix))
+      .reduce((a, p) => a + (p.realizedPnl ?? 0), 0);
+    const effectiveTodayPnl = Math.min(account.realizedPnlToday, closedTodayPnl);
+
+    const closedWeekPnl = closedEnv
+      .filter((p) => {
+        const ms = Date.parse(p.closedAt ?? '');
+        return Number.isFinite(ms) && ms >= weekCutoffMs;
+      })
+      .reduce((a, p) => a + (p.realizedPnl ?? 0), 0);
+
+    return {
+      dailyLossPct: Math.max(0, (-effectiveTodayPnl / baseEq) * 100),
+      weeklyLossPct: Math.max(0, (-Math.min(effectiveTodayPnl, closedWeekPnl) / baseEq) * 100),
+    };
+  }
+
+  /**
+   * Final Execution Authorization Gate (TOCTOU Defense)
+   * Re-verifies every material execution precondition immediately before broker submission.
+   */
+  public verifyExecutionAuthorizationGate(
     approvalId: string,
-    actor: string
-  ): Promise<OrderCommand> {
+    idempotencyKey?: string
+  ): ExecutionAuthorizationGateResult {
+    const checks: RiskCheckItem[] = [];
+    const reasons: string[] = [];
+    const checkedAt = new Date().toISOString();
+
     const token = this.approvals.get(approvalId);
     if (!token) {
-      throw new Error('Risk approval token missing or unrecognized');
+      return {
+        authorized: false,
+        checkedAt,
+        checks: [{ code: 'TOKEN_MISSING', label: 'Approval Token', status: 'FAIL', detail: 'Approval token missing or unrecognized' }],
+        reasons: ['Risk approval token missing or unrecognized'],
+      };
     }
     if (token.used) {
-      throw new Error('Risk approval token already consumed (duplicate submit prevented)');
+      return {
+        authorized: false,
+        checkedAt,
+        checks: [{ code: 'TOKEN_ALREADY_USED', label: 'Approval Token', status: 'FAIL', detail: 'Approval token already consumed' }],
+        reasons: ['Risk approval token already consumed (duplicate submit prevented)'],
+      };
     }
     if (Date.now() > token.expiresAtMs) {
       this.approvals.delete(approvalId);
-      throw new Error('Risk approval token expired; run preflight again');
+      return {
+        authorized: false,
+        checkedAt,
+        checks: [{ code: 'TOKEN_EXPIRED', label: 'Approval Token', status: 'FAIL', detail: 'Approval token expired (>45s)' }],
+        reasons: ['Risk approval token expired; run preflight again'],
+      };
     }
 
-    token.used = true;
     const req = token.request;
+    const effKey = idempotencyKey ?? req.idempotencyKey;
+    if (effKey && this.idempotencyRegistry.has(effKey)) {
+      reasons.push(`Duplicate idempotencyKey "${effKey}" already executed (${this.idempotencyRegistry.get(effKey)})`);
+      checks.push({
+        code: 'IDEMPOTENCY_DUPLICATE',
+        label: 'Order Idempotency',
+        status: 'FAIL',
+        detail: reasons[reasons.length - 1],
+      });
+    } else {
+      checks.push({
+        code: 'IDEMPOTENCY_OK',
+        label: 'Order Idempotency',
+        status: 'PASS',
+        detail: effKey ? `Idempotency key ${effKey} verified unique` : 'Atomic token lock active',
+      });
+    }
+
     const state = this.store.state;
     const account = state.accounts.find(
       (a) => a.accountId === req.accountId && a.environment === req.environment
     );
     const inst = state.instruments.find((i) => i.instrumentId === req.instrumentId);
+    const policy = state.riskPolicy[req.environment];
 
     if (!account || !inst) {
-      throw new Error('Account or instrument no longer valid for approval token');
+      reasons.push('Account or instrument no longer valid for approval token');
+    }
+    if (account && inst) {
+      const authRes = this.authorizationService.checkExecutionAuthorized({
+        environment: req.environment,
+        accountId: req.accountId,
+        origin: req.origin,
+        orderType: req.orderType,
+        assetClass: inst.assetClass,
+        brokerEpic: inst.brokerEpic,
+        quantity: req.requestedSize,
+      });
+      if (!authRes.allowed) {
+        reasons.push(...authRes.reasons);
+        checks.push({
+          code: 'GATE_AUTH_REVOKED',
+          label: 'Owner Authorization Scope',
+          status: 'FAIL',
+          detail: authRes.reasons.join('; '),
+        });
+      }
+    }
+
+    if (policy.revision !== token.policyRevision) {
+      const msg = `TOCTOU: Risk policy changed from rev ${token.policyRevision} to rev ${policy.revision} after preflight`;
+      reasons.push(msg);
+      checks.push({ code: 'TOCTOU_POLICY_CHANGED', label: 'Risk Policy Revision', status: 'FAIL', detail: msg });
+    }
+    if (inst && inst.spec.specVersion !== token.specVersion) {
+      const msg = `TOCTOU: Instrument spec changed (${token.specVersion} -> ${inst.spec.specVersion})`;
+      reasons.push(msg);
+      checks.push({ code: 'TOCTOU_SPEC_CHANGED', label: 'Instrument Spec Version', status: 'FAIL', detail: msg });
+    }
+
+    const liveQuote = inst ? this.marketFeed.getQuote(req.environment, inst.brokerEpic) : undefined;
+    const quoteAgeMs = liveQuote ? Date.now() - Date.parse(liveQuote.ingestedAt) : Infinity;
+    if (!liveQuote || liveQuote.quality !== 'VALID' || quoteAgeMs > policy.maxQuoteAgeMs) {
+      const msg = `TOCTOU: Live quote became stale/invalid before submission (age ${Number.isFinite(quoteAgeMs) ? `${Math.round(quoteAgeMs)}ms` : 'N/A'})`;
+      reasons.push(msg);
+      checks.push({ code: 'TOCTOU_QUOTE_STALE', label: 'Quote Freshness', status: 'FAIL', detail: msg });
+    }
+
+    const blockedByEmergency =
+      state.emergency.globalNewEntriesBlocked ||
+      (req.environment === 'DEMO' && state.emergency.demoNewEntriesBlocked) ||
+      (req.environment === 'LIVE' && state.emergency.liveNewEntriesBlocked) ||
+      (inst && state.emergency.blockedEpics.includes(inst.brokerEpic)) ||
+      (req.strategyId && state.emergency.blockedStrategyIds.includes(req.strategyId));
+    if (blockedByEmergency) {
+      const msg = 'TOCTOU: Emergency halt activated prior to order submission';
+      reasons.push(msg);
+      checks.push({ code: 'TOCTOU_EMERGENCY_HALT', label: 'Emergency Halt State', status: 'FAIL', detail: msg });
+    }
+
+    if (req.origin !== 'MANUAL' && !policy.allowAutomatedTrading) {
+      reasons.push('TOCTOU: Automated trading disabled before submission');
     }
     if (!this.capitalAdapter.hasActiveSession(req.environment)) {
-      throw new Error(`Capital.com ${req.environment} session inactive — cannot route order`);
+      reasons.push(`Capital.com ${req.environment} session inactive — cannot route order`);
     }
-    if (req.environment === 'LIVE' && !account.liveArmed) {
-      throw new Error('Cross-gate safety block: Live account is disarmed');
+    if (req.environment === 'LIVE' && (!account || !account.liveArmed)) {
+      reasons.push('Cross-gate safety block: Live account is disarmed');
     }
+    if (account && account.connected) {
+      const postUsedMargin = Math.max(0, account.usedMargin) + token.estimatedMargin;
+      const postReservePct =
+        account.equity > 0 ? ((account.equity - postUsedMargin) / account.equity) * 100 : 0;
+      if (token.estimatedMargin > account.availableMargin || postReservePct < policy.marginReserveMinPct) {
+        reasons.push('TOCTOU: Insufficient available margin at submission time');
+      }
+      const openCount = state.positions.filter(
+        (p) => p.environment === req.environment && p.status === 'OPEN'
+      ).length;
+      if (openCount >= policy.maxConcurrentPositions) {
+        reasons.push('TOCTOU: Max concurrent positions reached prior to submission');
+      }
+    }
+
+    return {
+      authorized: reasons.length === 0,
+      checkedAt,
+      checks,
+      reasons,
+    };
+  }
+
+  public async executeApprovedOrder(
+    approvalId: string,
+    actor: string,
+    idempotencyKey?: string
+  ): Promise<OrderCommand> {
+    const token = this.approvals.get(approvalId);
+    const effIdempotencyKey = idempotencyKey ?? token?.request.idempotencyKey;
+
+    if (effIdempotencyKey && this.idempotencyRegistry.has(effIdempotencyKey)) {
+      const priorId = this.idempotencyRegistry.get(effIdempotencyKey)!;
+      const priorCmd = this.store.state.orders.find((o) => o.commandId === priorId);
+      if (priorCmd) return priorCmd;
+    }
+
+    const gate = this.verifyExecutionAuthorizationGate(approvalId, effIdempotencyKey);
+    if (!gate.authorized || !token) {
+      throw new Error(gate.reasons[0] || 'Execution Authorization Gate rejected order');
+    }
+
+    // Atomic single-use lock after TOCTOU verification succeeds
+    token.used = true;
+    const req = token.request;
+    const state = this.store.state;
+    const account = state.accounts.find(
+      (a) => a.accountId === req.accountId && a.environment === req.environment
+    )!;
+    const inst = state.instruments.find((i) => i.instrumentId === req.instrumentId)!;
 
     this.recentOrderTimestamps.push(Date.now());
     const nowIso = new Date().toISOString();
     const commandId = `cmd-${crypto.randomBytes(4).toString('hex')}`;
     const correlationId = `corr-${crypto.randomBytes(4).toString('hex')}`;
+    const finalIdemKey = effIdempotencyKey ?? `idem-${commandId}`;
+    this.idempotencyRegistry.set(finalIdemKey, commandId);
 
     const roundedLimit = this.roundToTick(req.limitOrStopPrice, inst.spec.tickSize);
     const roundedStop = this.roundToTick(req.stopLoss, inst.spec.tickSize);
@@ -906,6 +1278,7 @@ export class RiskAndOmsEngine {
     const command: OrderCommand = {
       commandId,
       correlationId,
+      idempotencyKey: finalIdemKey,
       dealReference: null,
       dealId: null,
       environment: req.environment,
@@ -921,15 +1294,18 @@ export class RiskAndOmsEngine {
       direction: req.direction,
       orderType: req.orderType,
       size: req.requestedSize,
+      filledSize: 0,
+      remainingSize: req.requestedSize,
       requestedPrice: token.executablePrice,
       executedPrice: null,
       stopLoss: roundedStop,
       takeProfit: roundedTarget,
       riskApprovalId: approvalId,
       riskPolicyRevision: token.policyRevision,
+      authorizationId: this.authorizationService.getAgreement().agreementId,
       state: 'SUBMISSION_PENDING',
       rejectReason: null,
-      brokerResponseSummary: `Persisted before Capital.com ${req.environment} submission`,
+      brokerResponseSummary: `TOCTOU Gate passed (${gate.checks.length} checks); persisted before Capital.com ${req.environment} submission`,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -957,10 +1333,20 @@ export class RiskAndOmsEngine {
 
       if (confirm.dealStatus === 'ACCEPTED') {
         const positionDealId = confirm.affectedDeals?.[0]?.dealId ?? confirm.dealId ?? submitRes.dealReference;
+        const confirmedSize = typeof confirm.size === 'number' && confirm.size > 0 ? confirm.size : req.requestedSize;
         command.dealId = positionDealId;
         command.executedPrice = confirm.level ?? token.executablePrice;
-        command.state = req.orderType === 'MARKET' ? 'RECONCILED' : 'CONFIRMED';
-        command.brokerResponseSummary = `Capital.com ${req.environment} deal confirmed (${positionDealId})`;
+        if (confirmedSize < req.requestedSize) {
+          command.filledSize = confirmedSize;
+          command.remainingSize = Number((req.requestedSize - confirmedSize).toFixed(6));
+          command.state = 'PARTIALLY_FILLED';
+          command.brokerResponseSummary = `Capital.com ${req.environment} partial fill (${confirmedSize}/${req.requestedSize}) (${positionDealId})`;
+        } else {
+          command.filledSize = req.requestedSize;
+          command.remainingSize = 0;
+          command.state = req.orderType === 'MARKET' ? 'RECONCILED' : 'CONFIRMED';
+          command.brokerResponseSummary = `Capital.com ${req.environment} deal confirmed (${positionDealId})`;
+        }
         // Sync authoritative Capital.com positions, working orders, and account balances
         await this.reconcileBrokerState(req.environment);
       } else {
@@ -1154,6 +1540,20 @@ export class RiskAndOmsEngine {
     }
 
     const inst = this.store.state.instruments.find((i) => i.brokerEpic === pos.brokerEpic);
+    const authRes = this.authorizationService.checkExecutionAuthorized({
+      environment: pos.environment,
+      accountId: pos.accountId,
+      origin: pos.origin === 'MANUAL' ? 'MANUAL' : 'STRATEGY',
+      orderType: 'MARKET',
+      assetClass: inst?.assetClass ?? 'COMMODITY',
+      brokerEpic: pos.brokerEpic,
+      quantity: pos.size,
+      isPositionManagement: true,
+    });
+    if (!authRes.allowed) {
+      throw new Error(authRes.reasons.join('; '));
+    }
+
     const roundedSl = this.roundToTick(stopLoss, inst?.spec.tickSize);
     const roundedTp = this.roundToTick(takeProfit, inst?.spec.tickSize);
     await this.capitalAdapter.amendPosition(pos.environment, pos.dealId, roundedSl, roundedTp);
@@ -1178,8 +1578,10 @@ export class RiskAndOmsEngine {
       throw new Error(`Capital.com ${cmd.environment} session and dealId required to cancel working order`);
     }
 
+    cmd.state = 'CANCEL_PENDING';
+    cmd.updatedAt = new Date().toISOString();
     await this.capitalAdapter.cancelWorkingOrder(cmd.environment, cmd.dealId);
-    cmd.state = 'CLOSED';
+    cmd.state = 'CANCELLED';
     cmd.brokerResponseSummary = `Working order cancelled on Capital.com ${cmd.environment}`;
     cmd.updatedAt = new Date().toISOString();
 

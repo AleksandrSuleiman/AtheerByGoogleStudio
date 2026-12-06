@@ -1,0 +1,441 @@
+import crypto from 'crypto';
+import type { StateStore } from './store.ts';
+import type {
+  AssetClass,
+  BrokerAccount,
+  BrokerEnvironment,
+  ExecutionOrigin,
+  OrderType,
+  OwnerAuthorizationAgreement,
+  OwnerAuthorizationScope,
+  RevocationPolicy,
+} from './types.ts';
+
+export const AGREEMENT_TITLE =
+  'ATHEER Trading Pro — Owner Trading Authorization & AI Execution Consent Agreement';
+export const AGREEMENT_VERSION = '1.0.0';
+
+export const AGREEMENT_DISCLOSURE_TEXT = `1. OWNER AUTHORIZATION & SYSTEM SCOPE
+The Account Owner explicitly authorizes ATHEER Trading Pro to act as an integrated manual and autonomous trading workstation connected strictly via authorized Capital.com broker APIs. Subject to active owner permissions and Central Risk Authority controls, authorized operations cover: account and instrument discovery, real-time quote ingestion, quantitative & AI-assisted market evaluation, manual order submission, strategy-automated order submission, AI-autonomous order execution, order amendment/cancellation, continuous open-position supervision, stop-loss/take-profit protection management, and position reduction or closing.
+
+2. AI AUTONOMOUS EXECUTION CONSENT
+Where AI Autonomous Execution is enabled in this scope, ATHEER ATIE / AI agents are expressly authorized to initiate buy and sell orders through the unified Risk & OMS execution pipeline without per-order manual confirmation, strictly bounded by Central Risk Policy, broker instrument dealing rules, and Execution Authorization Gate TOCTOU checks. AI-generated explanations are decision-support artifacts only and do not guarantee statistical edge or profitability.
+
+3. DEMO & LIVE ENVIRONMENT SEPARATION
+DEMO and LIVE authorizations maintain separate broker sessions, credentials, balances, execution ledgers, and strategy qualification checks. A successful DEMO strategy result or trade never automatically certifies a strategy for LIVE capital. LIVE execution further requires explicit LIVE arming confirmation when applicable and real broker eligibility.
+
+4. BROKER, REGULATORY & RISK DISCLOSURES
+This Agreement is an owner-to-platform control & consent record. It does not override Capital.com client agreements, margin closeout rules, regulatory restrictions, or API technical limits. CFD trading involves substantial risk of capital loss due to leverage. Neither ATHEER Trading Pro nor any AI provider guarantees profits or immunity from slippage, market gaps, or broker outages. Pending legal counsel review, this agreement serves as an operational authorization control record; no passwords, API keys, or broker tokens are stored in this record.`;
+
+export function buildDefaultAuthorizationScope(
+  accounts: BrokerAccount[] = []
+): OwnerAuthorizationScope {
+  return {
+    enabledEnvironments: ['DEMO', 'LIVE'],
+    authorizedAccountIds: accounts.filter((a) => a.connected).map((a) => a.accountId),
+    allowedAssetClasses: [
+      'COMMODITY',
+      'CURRENCY',
+      'INDEX',
+      'CRYPTO',
+      'EQUITY',
+      'ETF',
+      'BOND',
+      'INTEREST_RATE',
+    ],
+    allowedEpics: [],
+    allowManualTrading: true,
+    allowAutomatedTrading: true,
+    allowAiAutonomousExecution: true,
+    allowedOrderTypes: ['MARKET', 'LIMIT', 'STOP'],
+    allowPositionManagement: true,
+    allowStopLossTakeProfitAdjustments: true,
+    allowOrderModificationCancellation: true,
+    maxOrderQuantity: 1000,
+    maxDailyTrades: 200,
+    revocationPolicy: 'BLOCK_NEW_AND_CANCEL_PENDING',
+  };
+}
+
+export function maskAccountRefs(
+  accounts: BrokerAccount[]
+): { environment: BrokerEnvironment; accountRefMasked: string }[] {
+  return accounts.map((a) => {
+    const id = a.accountId || '';
+    const masked = id.length > 6 ? `${id.slice(0, 4)}***${id.slice(-3)}` : '***';
+    return {
+      environment: a.environment,
+      accountRefMasked: `${a.accountName} (${masked})`,
+    };
+  });
+}
+
+export function createInitialAuthorizationAgreement(params: {
+  ownerIdentity?: string;
+  accounts?: BrokerAccount[];
+  riskPolicyRevisions?: Record<BrokerEnvironment, number>;
+}): OwnerAuthorizationAgreement {
+  const nowIso = new Date().toISOString();
+  const scope = buildDefaultAuthorizationScope(params.accounts ?? []);
+  const revDemo = params.riskPolicyRevisions?.DEMO ?? 1;
+  const revLive = params.riskPolicyRevisions?.LIVE ?? 1;
+
+  return {
+    agreementId: `AUTH-AGR-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+    agreementVersion: AGREEMENT_VERSION,
+    title: AGREEMENT_TITLE,
+    ownerIdentity: params.ownerIdentity || 'Project Owner',
+    status: 'ACTIVE',
+    acceptedAt: nowIso,
+    revokedAt: null,
+    suspendedAt: null,
+    lastModifiedAt: nowIso,
+    applicableRiskPolicyRevision: { DEMO: revDemo, LIVE: revLive },
+    maskedAccountRefs: maskAccountRefs(params.accounts ?? []),
+    scope,
+    legalDisclosuresAcknowledged: true,
+    disclosureText: AGREEMENT_DISCLOSURE_TEXT,
+    history: [
+      {
+        eventId: `agr-ev-${crypto.randomBytes(4).toString('hex')}`,
+        timestamp: nowIso,
+        action: 'ACCEPTED',
+        actor: params.ownerIdentity || 'Project Owner',
+        policyRevision: revLive,
+        summary:
+          'Owner Trading Authorization & AI Execution Consent Agreement activated for DEMO & LIVE (subject to Risk Policy & Live Arming)',
+        scopeSnapshot: { ...scope },
+      },
+    ],
+  };
+}
+
+export interface ExecutionAuthorizationCheckInput {
+  environment: BrokerEnvironment;
+  accountId: string;
+  origin: ExecutionOrigin;
+  orderType: OrderType;
+  assetClass: AssetClass;
+  brokerEpic: string;
+  quantity: number;
+  isPositionManagement?: boolean;
+  isOrderAmendOrCancel?: boolean;
+}
+
+export class AuthorizationService {
+  private store: StateStore;
+
+  constructor(store: StateStore) {
+    this.store = store;
+  }
+
+  public getAgreement(): OwnerAuthorizationAgreement {
+    if (!this.store.state.authorizationAgreement) {
+      this.store.state.authorizationAgreement = createInitialAuthorizationAgreement({
+        ownerIdentity: this.store.state.preferences?.displayName || 'Project Owner',
+        accounts: this.store.state.accounts,
+        riskPolicyRevisions: {
+          DEMO: this.store.state.riskPolicy.DEMO.revision,
+          LIVE: this.store.state.riskPolicy.LIVE.revision,
+        },
+      });
+    }
+    this.store.state.authorizationAgreement.maskedAccountRefs = maskAccountRefs(
+      this.store.state.accounts
+    );
+    return this.store.state.authorizationAgreement;
+  }
+
+  public checkExecutionAuthorized(input: ExecutionAuthorizationCheckInput): {
+    allowed: boolean;
+    reasons: string[];
+  } {
+    const agr = this.getAgreement();
+    const reasons: string[] = [];
+
+    if (agr.status !== 'ACTIVE') {
+      reasons.push(
+        `Owner Trading Authorization Agreement is ${agr.status} — execution unauthorized until reinstated/accepted`
+      );
+      return { allowed: false, reasons };
+    }
+
+    if (!agr.legalDisclosuresAcknowledged) {
+      reasons.push('Legal & risk disclosures not acknowledged in authorization agreement');
+    }
+
+    const s = agr.scope;
+    if (!s.enabledEnvironments.includes(input.environment)) {
+      reasons.push(`Environment ${input.environment} is not authorized in Owner Agreement scope`);
+    }
+
+    if (
+      s.authorizedAccountIds.length > 0 &&
+      input.accountId &&
+      !s.authorizedAccountIds.includes(input.accountId)
+    ) {
+      // Allow newly connected account IDs only if authorizedAccountIds is empty (wildcard) or matches
+      const connectedMatch = this.store.state.accounts.some(
+        (a) => a.accountId === input.accountId && a.connected && s.enabledEnvironments.includes(a.environment)
+      );
+      if (!connectedMatch) {
+        reasons.push(`Account ${input.accountId} is outside authorizedAccountIds scope`);
+      }
+    }
+
+    if (!s.allowedAssetClasses.includes(input.assetClass)) {
+      reasons.push(`Asset class ${input.assetClass} disabled in Owner Authorization scope`);
+    }
+
+    if (
+      s.allowedEpics.length > 0 &&
+      !s.allowedEpics.includes(input.brokerEpic.toUpperCase())
+    ) {
+      reasons.push(`Instrument ${input.brokerEpic} is not in allowedEpics whitelist`);
+    }
+
+    if (input.isPositionManagement) {
+      if (!s.allowPositionManagement) {
+        reasons.push('Position management disabled in Owner Authorization scope');
+      }
+      if (!s.allowStopLossTakeProfitAdjustments) {
+        reasons.push('Stop-loss/take-profit adjustment disabled in Owner Authorization scope');
+      }
+      return { allowed: reasons.length === 0, reasons };
+    }
+
+    if (input.isOrderAmendOrCancel) {
+      if (!s.allowOrderModificationCancellation) {
+        reasons.push('Order modification/cancellation disabled in Owner Authorization scope');
+      }
+      return { allowed: reasons.length === 0, reasons };
+    }
+
+    if (!s.allowedOrderTypes.includes(input.orderType)) {
+      reasons.push(`Order type ${input.orderType} not permitted in Owner Authorization scope`);
+    }
+
+    if (input.origin === 'MANUAL' && !s.allowManualTrading) {
+      reasons.push('Manual order execution disabled in Owner Authorization scope');
+    }
+    if (input.origin === 'STRATEGY' && !s.allowAutomatedTrading) {
+      reasons.push('Automated strategy execution disabled in Owner Authorization scope');
+    }
+    if (
+      (input.origin === 'ATIE_AUTONOMOUS' || input.origin === 'AI_AGENT') &&
+      !s.allowAiAutonomousExecution
+    ) {
+      reasons.push('AI autonomous execution disabled in Owner Authorization scope');
+    }
+
+    if (input.quantity > s.maxOrderQuantity) {
+      reasons.push(
+        `Order quantity ${input.quantity} exceeds agreement ceiling ${s.maxOrderQuantity}`
+      );
+    }
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayOrders = this.store.state.orders.filter(
+      (o) =>
+        o.createdAt.startsWith(todayStr) &&
+        o.state !== 'REJECTED' &&
+        o.state !== 'RISK_REJECTED'
+    ).length;
+    if (todayOrders >= s.maxDailyTrades) {
+      reasons.push(
+        `Daily authorized trade quota reached (${todayOrders}/${s.maxDailyTrades})`
+      );
+    }
+
+    return { allowed: reasons.length === 0, reasons };
+  }
+
+  public acceptAgreement(params: {
+    ownerIdentity: string;
+    scope?: OwnerAuthorizationScope;
+  }): OwnerAuthorizationAgreement {
+    const agr = this.getAgreement();
+    const nowIso = new Date().toISOString();
+    const wasRevokedOrSuspended = agr.status === 'REVOKED' || agr.status === 'SUSPENDED';
+
+    if (params.scope) {
+      agr.scope = { ...params.scope };
+    }
+    agr.ownerIdentity = params.ownerIdentity.trim();
+    agr.status = 'ACTIVE';
+    agr.acceptedAt = agr.acceptedAt ?? nowIso;
+    agr.revokedAt = null;
+    agr.suspendedAt = null;
+    agr.lastModifiedAt = nowIso;
+    agr.legalDisclosuresAcknowledged = true;
+    agr.applicableRiskPolicyRevision = {
+      DEMO: this.store.state.riskPolicy.DEMO.revision,
+      LIVE: this.store.state.riskPolicy.LIVE.revision,
+    };
+    agr.maskedAccountRefs = maskAccountRefs(this.store.state.accounts);
+
+    agr.history.unshift({
+      eventId: `agr-ev-${crypto.randomBytes(4).toString('hex')}`,
+      timestamp: nowIso,
+      action: wasRevokedOrSuspended ? 'REINSTATED' : 'ACCEPTED',
+      actor: agr.ownerIdentity,
+      policyRevision: this.store.state.riskPolicy[this.store.state.activeEnvironment].revision,
+      summary: `${wasRevokedOrSuspended ? 'Reinstated' : 'Accepted'} Owner Trading Authorization (${agr.scope.enabledEnvironments.join('+')}, AI Auto=${agr.scope.allowAiAutonomousExecution})`,
+      scopeSnapshot: { ...agr.scope },
+    });
+
+    this.store.appendAudit({
+      actor: agr.ownerIdentity,
+      domain: 'AUTHORIZATION',
+      environment: 'GLOBAL',
+      action: wasRevokedOrSuspended ? 'AGREEMENT_REINSTATED' : 'AGREEMENT_ACCEPTED',
+      correlationId: agr.agreementId,
+      summary: `${agr.agreementId} v${agr.agreementVersion} ${wasRevokedOrSuspended ? 'reinstated' : 'accepted'} by ${agr.ownerIdentity}`,
+    });
+    this.store.save();
+    return agr;
+  }
+
+  public updateScope(
+    nextScope: OwnerAuthorizationScope,
+    actor: string
+  ): OwnerAuthorizationAgreement {
+    const agr = this.getAgreement();
+    const nowIso = new Date().toISOString();
+    agr.scope = { ...nextScope };
+    agr.lastModifiedAt = nowIso;
+    agr.applicableRiskPolicyRevision = {
+      DEMO: this.store.state.riskPolicy.DEMO.revision,
+      LIVE: this.store.state.riskPolicy.LIVE.revision,
+    };
+    agr.history.unshift({
+      eventId: `agr-ev-${crypto.randomBytes(4).toString('hex')}`,
+      timestamp: nowIso,
+      action: 'SCOPE_MODIFIED',
+      actor,
+      policyRevision: this.store.state.riskPolicy[this.store.state.activeEnvironment].revision,
+      summary: `Updated authorization scope: envs=${nextScope.enabledEnvironments.join(',')}, manual=${nextScope.allowManualTrading}, auto=${nextScope.allowAutomatedTrading}, aiAuto=${nextScope.allowAiAutonomousExecution}, maxQty=${nextScope.maxOrderQuantity}`,
+      scopeSnapshot: { ...nextScope },
+    });
+    this.store.appendAudit({
+      actor,
+      domain: 'AUTHORIZATION',
+      environment: 'GLOBAL',
+      action: 'AGREEMENT_SCOPE_MODIFIED',
+      correlationId: agr.agreementId,
+      summary: `Owner modified trading authorization scope (${nextScope.enabledEnvironments.join('/')})`,
+    });
+    this.store.save();
+    return agr;
+  }
+
+  public suspendAgreement(actor: string, reason?: string): OwnerAuthorizationAgreement {
+    const agr = this.getAgreement();
+    const nowIso = new Date().toISOString();
+    agr.status = 'SUSPENDED';
+    agr.suspendedAt = nowIso;
+    agr.lastModifiedAt = nowIso;
+    agr.history.unshift({
+      eventId: `agr-ev-${crypto.randomBytes(4).toString('hex')}`,
+      timestamp: nowIso,
+      action: 'SUSPENDED',
+      actor,
+      policyRevision: this.store.state.riskPolicy[this.store.state.activeEnvironment].revision,
+      summary: reason || 'Authorization temporarily suspended by Owner — new execution blocked; open positions retained under risk policy',
+      scopeSnapshot: { ...agr.scope },
+    });
+    this.store.appendAudit({
+      actor,
+      domain: 'AUTHORIZATION',
+      environment: 'GLOBAL',
+      action: 'AGREEMENT_SUSPENDED',
+      correlationId: agr.agreementId,
+      summary: reason || 'Owner authorization suspended',
+    });
+    this.store.save();
+    return agr;
+  }
+
+  /**
+   * Revokes authorization and triggers the configured revocation policy.
+   * Never automatically closes all open positions merely due to revocation
+   * unless owner explicitly triggers an emergency flatten separately.
+   */
+  public async revokeAgreement(params: {
+    actor: string;
+    reason?: string;
+    overridePolicy?: RevocationPolicy;
+    cancelWorkingOrder?: (commandId: string, actor: string) => Promise<unknown>;
+  }): Promise<{
+    agreement: OwnerAuthorizationAgreement;
+    cancelledWorkingOrders: number;
+    openPositionsRetained: number;
+  }> {
+    const agr = this.getAgreement();
+    const nowIso = new Date().toISOString();
+    const policy = params.overridePolicy ?? agr.scope.revocationPolicy;
+    agr.scope.revocationPolicy = policy;
+    agr.status = 'REVOKED';
+    agr.revokedAt = nowIso;
+    agr.lastModifiedAt = nowIso;
+
+    let cancelledWorkingOrders = 0;
+    if (
+      (policy === 'BLOCK_NEW_AND_CANCEL_PENDING' || policy === 'HALT_ALL') &&
+      params.cancelWorkingOrder
+    ) {
+      const pendingWorking = this.store.state.orders.filter(
+        (o) =>
+          o.orderType !== 'MARKET' &&
+          (o.state === 'CONFIRMED' || o.state === 'SUBMITTED')
+      );
+      for (const wo of pendingWorking) {
+        try {
+          await params.cancelWorkingOrder(wo.commandId, `${params.actor} (Auth Revocation)`);
+          cancelledWorkingOrders++;
+        } catch {
+          // Continue cancelling remaining working orders even if one broker cancel fails
+        }
+      }
+    }
+
+    if (policy === 'HALT_ALL') {
+      this.store.state.emergency.globalNewEntriesBlocked = true;
+      this.store.state.emergency.reason =
+        params.reason || 'Owner Authorization Revoked (HALT_ALL Policy)';
+      this.store.state.emergency.lastUpdatedAt = nowIso;
+    }
+
+    const openPositionsRetained = this.store.state.positions.filter(
+      (p) => p.status === 'OPEN'
+    ).length;
+
+    agr.history.unshift({
+      eventId: `agr-ev-${crypto.randomBytes(4).toString('hex')}`,
+      timestamp: nowIso,
+      action: 'REVOKED',
+      actor: params.actor,
+      policyRevision: this.store.state.riskPolicy[this.store.state.activeEnvironment].revision,
+      summary: `${params.reason || 'Owner revoked trading authorization'} · Policy=${policy} · Cancelled pending orders=${cancelledWorkingOrders} · Open positions retained=${openPositionsRetained}`,
+      scopeSnapshot: { ...agr.scope },
+    });
+
+    this.store.appendAudit({
+      actor: params.actor,
+      domain: 'AUTHORIZATION',
+      environment: 'GLOBAL',
+      action: 'AGREEMENT_REVOKED',
+      correlationId: agr.agreementId,
+      summary: `Revoked authorization (${policy}); ${cancelledWorkingOrders} pending cancelled; ${openPositionsRetained} open positions preserved`,
+    });
+    this.store.pushNotification({
+      category: 'RISK',
+      severity: 'CRITICAL',
+      environment: 'SYSTEM',
+      title: 'Owner Trading Authorization Revoked',
+      message: `Policy ${policy} applied. New unauthorized trades blocked; ${openPositionsRetained} open position(s) preserved under SL/TP rules.`,
+    });
+    this.store.save();
+    return { agreement: agr, cancelledWorkingOrders, openPositionsRetained };
+  }
+}

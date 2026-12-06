@@ -1,6 +1,8 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { createInitialAuthorizationAgreement } from './authorizationService.ts';
+import { computeAuditHash } from './security.ts';
 import type {
   AtieAutonomousConfig,
   AuditEvent,
@@ -20,8 +22,12 @@ import type {
   LeverageMarginConfig,
   NotificationItem,
   OrderCommand,
+  OwnerAuthorizationAgreement,
+  PersistedSessionRecord,
   Position,
   PositionSizingConfig,
+  PositionSupervisionConfig,
+  PositionSupervisionEvent,
   RiskPolicyConfig,
   SignalItem,
   StrategyDefinition,
@@ -40,6 +46,7 @@ interface PersistedVault {
 export interface PersistedState {
   policyMigrationVersion?: number;
   operatorPasscodeHash: string | null;
+  activeSessions?: PersistedSessionRecord[];
   activeEnvironment: BrokerEnvironment;
   activeMode: BrokerConnectionMode;
   accounts: BrokerAccount[];
@@ -68,6 +75,9 @@ export interface PersistedState {
   workspaces: WorkspaceLayout[];
   activeWorkspaceId: string;
   atieConfig: AtieAutonomousConfig;
+  authorizationAgreement?: OwnerAuthorizationAgreement;
+  positionSupervisionConfig?: PositionSupervisionConfig;
+  positionSupervisionEvents?: PositionSupervisionEvent[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -837,7 +847,7 @@ export function createInitialState(): PersistedState {
   const nowIso = new Date().toISOString();
 
   return {
-    policyMigrationVersion: 2,
+    policyMigrationVersion: 4,
     operatorPasscodeHash: null,
     activeEnvironment: 'DEMO',
     activeMode: 'CAPITAL_DEMO',
@@ -1113,27 +1123,85 @@ export function createInitialState(): PersistedState {
       lastScanAt: null,
       recentDecisions: [],
     },
+    activeSessions: [],
+    authorizationAgreement: createInitialAuthorizationAgreement({
+      ownerIdentity: 'Project Owner',
+      riskPolicyRevisions: { DEMO: 1, LIVE: 1 },
+    }),
+    positionSupervisionConfig: {
+      enabled: true,
+      autoAdjustProtection: true,
+      breakevenTriggerR: 1.0,
+      trailingTriggerR: 1.6,
+      trailingDistanceR: 0.9,
+      maxSpreadToAtrWarningPct: 35,
+      volatilitySpikeMultiplier: 1.85,
+    },
+    positionSupervisionEvents: [],
   };
 }
 
 export class StateStore {
   public state: PersistedState;
+  private stateFilePath: string;
+  private memoryOnly: boolean;
 
-  constructor() {
+  constructor(options?: { stateFile?: string; memoryOnly?: boolean }) {
+    this.stateFilePath = options?.stateFile ?? STATE_FILE;
+    this.memoryOnly = Boolean(options?.memoryOnly);
+
+    if (this.memoryOnly) {
+      this.state = createInitialState();
+      this.ensureStrategyQualifications();
+      return;
+    }
+
     ensureDataDir();
-    if (fs.existsSync(STATE_FILE)) {
+    if (fs.existsSync(this.stateFilePath)) {
       try {
-        const raw = fs.readFileSync(STATE_FILE, 'utf8');
+        const raw = fs.readFileSync(this.stateFilePath, 'utf8');
         this.state = JSON.parse(raw) as PersistedState;
         this.sanitizeLegacySimulatedState();
       } catch {
         this.state = createInitialState();
+        this.ensureStrategyQualifications();
         this.save();
       }
     } else {
       this.state = createInitialState();
+      this.ensureStrategyQualifications();
       this.save();
     }
+  }
+
+  private ensureStrategyQualifications(): boolean {
+    const nowIso = new Date().toISOString();
+    let changed = false;
+    for (const strat of this.state.strategies) {
+      if (!strat.qualification || !strat.lifecycleStage) {
+        const isArb = Boolean(strat.requiresMultiVenue || strat.category === 'ARBITRAGE_GATED');
+        const stage = isArb ? 'RESEARCH' : 'ACTIVE';
+        strat.lifecycleStage = stage;
+        strat.qualification = {
+          stage,
+          demoQualified: !isArb,
+          demoQualifiedAt: !isArb ? nowIso : null,
+          liveQualified: !isArb,
+          liveQualifiedAt: !isArb ? nowIso : null,
+          liveApprovedByOwner: !isArb,
+          lastTransitionReason: isArb
+            ? 'Gated in RESEARCH pending dual-venue feed'
+            : 'Owner-approved active CFD strategy (independent DEMO & LIVE qualification initialized)',
+          updatedAt: nowIso,
+        };
+        changed = true;
+      }
+      if (!strat.parameterAuditHistory) {
+        strat.parameterAuditHistory = [];
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   /**
@@ -1357,8 +1425,8 @@ export class StateStore {
       changed = true;
     }
 
-    // One-time v3 upgrade: align leverage cap & cached instrument ratios with Capital.com 200:1 / 20:1 schedule
-    if ((s.policyMigrationVersion ?? 1) < 3) {
+    // One-time v4 upgrade: refresh previously cached instrument specs (e.g. BTCUSD 2x, AAPL 5x, EURUSD 30x, US500 20x) to 200:1 / 20:1
+    if ((s.policyMigrationVersion ?? 1) < 4) {
       if (
         s.leverageMargin &&
         (s.leverageMargin.preferredLeverageCap === 10 || s.leverageMargin.preferredLeverageCap === 20)
@@ -1384,7 +1452,7 @@ export class StateStore {
           }
         }
       }
-      s.policyMigrationVersion = 3;
+      s.policyMigrationVersion = 4;
       changed = true;
     }
 
@@ -1392,16 +1460,52 @@ export class StateStore {
     s.diagnostics = s.diagnostics.filter((d) => (d.channel as string) !== 'SIMULATOR');
     delete (s.emergency as unknown as Record<string, unknown>).simulateExecutionTimeout;
 
+    if (!s.activeSessions) {
+      s.activeSessions = [];
+      changed = true;
+    }
+    if (!s.authorizationAgreement) {
+      s.authorizationAgreement = createInitialAuthorizationAgreement({
+        ownerIdentity: s.preferences?.displayName || 'Project Owner',
+        accounts: s.accounts,
+        riskPolicyRevisions: {
+          DEMO: s.riskPolicy.DEMO.revision,
+          LIVE: s.riskPolicy.LIVE.revision,
+        },
+      });
+      changed = true;
+    }
+    if (!s.positionSupervisionConfig) {
+      s.positionSupervisionConfig = {
+        enabled: true,
+        autoAdjustProtection: true,
+        breakevenTriggerR: 1.0,
+        trailingTriggerR: 1.6,
+        trailingDistanceR: 0.9,
+        maxSpreadToAtrWarningPct: 35,
+        volatilitySpikeMultiplier: 1.85,
+      };
+      changed = true;
+    }
+    if (!s.positionSupervisionEvents) {
+      s.positionSupervisionEvents = [];
+      changed = true;
+    }
+    if (this.ensureStrategyQualifications()) {
+      changed = true;
+    }
+
     if (changed) {
       this.save();
     }
   }
 
   public save(): void {
+    if (this.memoryOnly) return;
     ensureDataDir();
-    const tmp = `${STATE_FILE}.tmp`;
+    const tmp = `${this.stateFilePath}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, STATE_FILE);
+    fs.renameSync(tmp, this.stateFilePath);
   }
 
   public saveCredentials(environment: BrokerEnvironment, creds: CapitalCredentials): void {
@@ -1489,10 +1593,19 @@ export class StateStore {
   }
 
   public appendAudit(event: Omit<AuditEvent, 'auditId' | 'timestamp'>): AuditEvent {
-    const record: AuditEvent = {
+    const latest = this.state.auditLog[0];
+    const prevHash = latest?.hash ?? 'GENESIS';
+    const nextSequence = (latest?.sequence ?? this.state.auditLog.length) + 1;
+    const baseRecord: Omit<AuditEvent, 'hash'> = {
       auditId: `aud-${crypto.randomBytes(4).toString('hex')}`,
+      sequence: nextSequence,
       timestamp: new Date().toISOString(),
       ...event,
+      prevHash,
+    };
+    const record: AuditEvent = {
+      ...baseRecord,
+      hash: computeAuditHash(baseRecord, prevHash),
     };
     this.state.auditLog.unshift(record);
     if (this.state.auditLog.length > 300) {

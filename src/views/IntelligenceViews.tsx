@@ -167,6 +167,10 @@ export function StrategiesView() {
                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
                   <span className="text-[var(--accent-teal)]">{s.category}</span>
                   <span className="text-[var(--text-muted)]">·</span>
+                  <span className="text-[var(--text-secondary)]">
+                    {s.lifecycleStage ?? s.qualification?.stage ?? 'RESEARCH'}
+                  </span>
+                  <span className="text-[var(--text-muted)]">·</span>
                   <span
                     className={
                       cert?.certified
@@ -445,6 +449,102 @@ export function StrategiesView() {
                 ))
               )}
             </div>
+          </div>
+
+          {/* Qualification Lifecycle & Parameter Governance Audit */}
+          <div className="p-3.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold">Strategy Qualification Lifecycle (DEMO vs LIVE Independent)</div>
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  Stage: <strong className="font-mono text-[var(--accent-gold)]">{strat.lifecycleStage ?? strat.qualification?.stage ?? 'RESEARCH'}</strong> · DEMO Qualified: <strong>{strat.qualification?.demoQualified ? 'YES' : 'NO'}</strong> · LIVE Qualified: <strong>{strat.qualification?.liveQualified ? 'YES' : 'NO'}</strong>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  disabled={strat.requiresMultiVenue}
+                  onClick={() =>
+                    runAction(
+                      () =>
+                        api.transitionStrategyLifecycle(strat.strategyId, {
+                          targetStage: 'DEMO_QUALIFIED',
+                          reason: 'Owner promoted strategy to DEMO_QUALIFIED',
+                        }),
+                      `${strat.strategyId} -> DEMO_QUALIFIED`
+                    )
+                  }
+                  className="px-2 py-1 rounded border border-[var(--demo-blue)] text-[var(--demo-blue)] disabled:opacity-40"
+                >
+                  Qualify DEMO
+                </button>
+                <button
+                  type="button"
+                  disabled={strat.requiresMultiVenue}
+                  onClick={() =>
+                    runAction(
+                      () =>
+                        api.transitionStrategyLifecycle(strat.strategyId, {
+                          targetStage: 'LIVE_QUALIFIED',
+                          reason: 'Owner approved independent LIVE qualification',
+                          approveLiveByOwner: true,
+                        }),
+                      `${strat.strategyId} -> LIVE_QUALIFIED`
+                    )
+                  }
+                  className="px-2 py-1 rounded border border-[var(--live-crimson)] text-[var(--live-crimson)] disabled:opacity-40"
+                >
+                  Qualify LIVE
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    runAction(
+                      () =>
+                        api.transitionStrategyLifecycle(strat.strategyId, {
+                          targetStage: 'SUSPENDED',
+                          reason: 'Owner suspended strategy from execution',
+                        }),
+                      `Suspended ${strat.strategyId}`
+                    )
+                  }
+                  className="px-2 py-1 rounded border border-[var(--warning)] text-[var(--warning)]"
+                >
+                  Suspend
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    runAction(
+                      () =>
+                        api.transitionStrategyLifecycle(strat.strategyId, {
+                          targetStage: 'RETIRED',
+                          reason: 'Owner retired strategy version',
+                        }),
+                      `Retired ${strat.strategyId}`
+                    )
+                  }
+                  className="px-2 py-1 rounded border border-[var(--border-subtle)] text-[var(--text-muted)]"
+                >
+                  Retire
+                </button>
+              </div>
+            </div>
+
+            {strat.parameterAuditHistory && strat.parameterAuditHistory.length > 0 && (
+              <div className="max-h-36 overflow-y-auto border border-[var(--border-subtle)] rounded bg-[var(--bg-surface)] divide-y divide-[var(--border-subtle)] text-[11px]">
+                {strat.parameterAuditHistory.slice(0, 8).map((aud) => (
+                  <div key={aud.auditId} className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <span className="truncate">
+                      <strong className="font-mono text-[var(--accent-teal)]">{aud.actor}</strong> · {aud.reason} ({aud.supportingData})
+                    </span>
+                    <span className="font-mono text-[var(--text-muted)] shrink-0">
+                      {new Date(aud.timestamp).toLocaleDateString()}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -891,6 +991,104 @@ export function StrategyResearchView() {
                 </tbody>
               </table>
             </div>
+          </div>
+
+          {/* Probability Calibration, Cost Stress Tests & Parameter Sensitivity */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            {result.calibration && (
+              <div className="lg:col-span-4 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4 space-y-3">
+                <div className="flex items-center justify-between pb-2 border-b border-[var(--border-subtle)]">
+                  <h2 className="font-display text-sm font-semibold">Probability Calibration</h2>
+                  <span className="font-mono text-[11px] font-bold text-[var(--accent-teal)]">
+                    {result.calibration.calibrationQuality}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-xs font-mono tabular-nums">
+                  <div className="p-2 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                    <div className="text-[10px] text-[var(--text-muted)]">Brier Score</div>
+                    <div className="font-bold">{result.calibration.brierScore}</div>
+                  </div>
+                  <div className="p-2 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                    <div className="text-[10px] text-[var(--text-muted)]">ECE</div>
+                    <div className="font-bold">{result.calibration.expectedCalibrationError}</div>
+                  </div>
+                  <div className="p-2 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                    <div className="text-[10px] text-[var(--text-muted)]">OOS Win %</div>
+                    <div className="font-bold">{result.calibration.outOfSampleWinRatePct}%</div>
+                  </div>
+                </div>
+                <div className="space-y-1 text-[11px] font-mono">
+                  {result.calibration.buckets.map((b) => (
+                    <div key={b.bucketLabel} className="flex justify-between px-2 py-1 rounded bg-[var(--bg-input)]">
+                      <span>{b.bucketLabel} (n={b.sampleCount})</span>
+                      <span>Pred {(b.predictedMeanProb * 100).toFixed(0)}% / Emp {(b.empiricalWinRate * 100).toFixed(0)}%</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {result.stressTests && result.stressTests.length > 0 && (
+              <div className="lg:col-span-4 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg overflow-hidden">
+                <div className="px-4 py-3 border-b border-[var(--border-subtle)] font-display text-sm font-semibold">
+                  Spread &amp; Slippage Stress Tests
+                </div>
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-left">
+                      <th className="py-2 px-3 font-medium">Scenario</th>
+                      <th className="py-2 px-3 font-medium text-right">Return</th>
+                      <th className="py-2 px-3 font-medium text-right">PF</th>
+                      <th className="py-2 px-3 font-medium text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.stressTests.map((st) => (
+                      <tr key={st.scenarioName} className="border-b border-[var(--border-subtle)]/50 font-mono tabular-nums">
+                        <td className="py-2 px-3">{st.scenarioName}</td>
+                        <td className={`py-2 px-3 text-right ${st.netReturnPct >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'}`}>
+                          {st.netReturnPct >= 0 ? '+' : ''}{st.netReturnPct}%
+                        </td>
+                        <td className="py-2 px-3 text-right">{st.profitFactor}</td>
+                        <td className={`py-2 px-3 text-right font-semibold ${st.survived ? 'text-[var(--positive)]' : 'text-[var(--negative)]'}`}>
+                          {st.survived ? 'SURVIVED' : 'FAILED'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {result.parameterSensitivity && result.parameterSensitivity.length > 0 && (
+              <div className="lg:col-span-4 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg overflow-hidden">
+                <div className="px-4 py-3 border-b border-[var(--border-subtle)] font-display text-sm font-semibold">
+                  Parameter Sensitivity (±20% Sweep)
+                </div>
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-left">
+                      <th className="py-2 px-3 font-medium">Variant</th>
+                      <th className="py-2 px-3 font-medium text-right">Value</th>
+                      <th className="py-2 px-3 font-medium text-right">Return</th>
+                      <th className="py-2 px-3 font-medium text-right">DD</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.parameterSensitivity.map((ps, idx) => (
+                      <tr key={`${ps.parameterKey}-${idx}`} className="border-b border-[var(--border-subtle)]/50 font-mono tabular-nums">
+                        <td className="py-2 px-3">{ps.parameterKey} ({ps.variantLabel})</td>
+                        <td className="py-2 px-3 text-right">{ps.parameterValue}</td>
+                        <td className={`py-2 px-3 text-right ${ps.netReturnPct >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'}`}>
+                          {ps.netReturnPct >= 0 ? '+' : ''}{ps.netReturnPct}%
+                        </td>
+                        <td className="py-2 px-3 text-right">{ps.maxDrawdownPct}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}

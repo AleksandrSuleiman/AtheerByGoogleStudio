@@ -4,15 +4,18 @@ import { useTrading } from '../context/TradingContext.tsx';
 import { api } from '../services/apiClient.ts';
 
 export function AuthModal() {
-  const { authModalOpen, setAuthModalOpen, notify, refreshSnapshot } = useTrading();
+  const { authModalOpen, setAuthModalOpen, snapshot, loading, notify, refreshSnapshot } = useTrading();
   const [passcodeClaimed, setPasscodeClaimed] = useState(true);
   const [passcode, setPasscode] = useState('');
   const [confirmPasscode, setConfirmPasscode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const mandatoryGate = !snapshot;
+  const visible = authModalOpen || (!loading && !snapshot);
+
   useEffect(() => {
-    if (!authModalOpen) {
+    if (!visible) {
       setPasscode('');
       setConfirmPasscode('');
       setError(null);
@@ -25,15 +28,15 @@ export function AuthModal() {
       .catch(() => {});
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !mandatoryGate) {
         setAuthModalOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [authModalOpen, setAuthModalOpen]);
+  }, [visible, mandatoryGate, setAuthModalOpen]);
 
-  if (!authModalOpen) return null;
+  if (!visible) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,7 +49,7 @@ export function AuthModal() {
     try {
       if (passcodeClaimed) {
         await api.login(passcode);
-        notify('SUCCESS', 'Operator session unlocked', 'Authorized for trade and config mutations.');
+        notify('SUCCESS', 'Operator session unlocked', 'Authorized for workstation telemetry, trading, and config controls.');
       } else {
         await api.claimPasscode(passcode);
         notify('SUCCESS', 'Operator passcode claimed', 'Control plane secured.');
@@ -55,7 +58,6 @@ export function AuthModal() {
       setConfirmPasscode('');
       setAuthModalOpen(false);
       await refreshSnapshot();
-      // Trigger context auth flag via reload of snapshot; user can click action again or auto-retry fires
       window.dispatchEvent(new Event('atheer-auth-unlocked'));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed');
@@ -65,8 +67,8 @@ export function AuthModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center px-4">
-      <div className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg p-6 space-y-4">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center px-4">
+      <div className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg p-6 space-y-4 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--accent-gold)]">
@@ -74,22 +76,24 @@ export function AuthModal() {
             </div>
             <div>
               <h2 className="font-display text-base font-bold">
-                {passcodeClaimed ? 'Unlock Operator Session' : 'Set Initial Operator Passcode'}
+                {passcodeClaimed ? 'Unlock ATHEER Trading Pro' : 'Set Initial Operator Passcode'}
               </h2>
               <p className="text-xs text-[var(--text-secondary)]">
                 {passcodeClaimed
-                  ? 'Required for order submission, credential vault access, and config revisions.'
-                  : 'First-run setup: claim your operator passcode to protect trading and configuration mutations.'}
+                  ? 'Operator authentication is required to access workstation balances, live Capital.com quotes, order routing, and authorization controls.'
+                  : 'First-run security setup: claim an owner passcode (minimum 6 characters) to protect workstation access and trading controls.'}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setAuthModalOpen(false)}
-            className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {!mandatoryGate && (
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(false)}
+              className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3">
@@ -133,13 +137,15 @@ export function AuthModal() {
           )}
 
           <div className="flex items-center justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setAuthModalOpen(false)}
-              className="px-3.5 py-2 text-xs font-medium rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)]"
-            >
-              Cancel
-            </button>
+            {!mandatoryGate && (
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(false)}
+                className="px-3.5 py-2 text-xs font-medium rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)]"
+              >
+                Cancel
+              </button>
+            )}
             <button
               type="submit"
               disabled={submitting}
