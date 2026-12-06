@@ -10,8 +10,11 @@ import {
 import type { StateStore } from './store.ts';
 import type {
   AssetClass,
+  BrokerAccount,
   BrokerEnvironment,
+  BrokerSubAccount,
   ExecutionAuthorizationGateResult,
+  MarketQuote,
   OrderCommand,
   Position,
   RiskCheckItem,
@@ -52,12 +55,42 @@ export class RiskAndOmsEngine {
     }
   }
 
+  private resolveTargetAccount(
+    environment: BrokerEnvironment,
+    accountId: string
+  ): BrokerAccount | undefined {
+    const envAcc = this.store.state.accounts.find((a) => a.environment === environment);
+    if (!envAcc) return undefined;
+    if (envAcc.accountId === accountId) return envAcc;
+
+    const sub = envAcc.subAccounts?.find((sa) => sa.accountId === accountId);
+    if (!sub) return undefined;
+
+    const equity = sub.equity ?? Number((sub.balance + sub.profitLoss).toFixed(2));
+    const availableMargin = Number(sub.available.toFixed(2));
+    const usedMargin =
+      sub.usedMargin ?? Math.max(0, Number((equity - availableMargin).toFixed(2)));
+    return {
+      ...envAcc,
+      accountId: sub.accountId,
+      accountName: sub.accountName,
+      currency: sub.currency,
+      balance: sub.balance,
+      equity,
+      availableMargin,
+      usedMargin,
+      unrealizedPnl: sub.profitLoss,
+      peakEquity: Math.max(equity, sub.balance),
+    };
+  }
+
   /**
-   * Reconciles accounts, open positions, and working orders directly from Capital.com
-   * for the specified environment (DEMO or LIVE).
+   * Reconciles primary + all associated Capital.com sub-accounts, open positions,
+   * and working orders directly from Capital.com for the specified environment.
    */
   public async reconcileBrokerState(
-    environment: BrokerEnvironment
+    environment: BrokerEnvironment,
+    options?: { fullSubAccountSweep?: boolean; preferredAccountId?: string }
   ): Promise<{ closedPositions: Position[]; changed: boolean }> {
     if (!this.capitalAdapter.hasActiveSession(environment)) {
       return { closedPositions: [], changed: false };
@@ -65,7 +98,19 @@ export class RiskAndOmsEngine {
 
     const nowIso = new Date().toISOString();
     const subAccounts = await this.capitalAdapter.fetchAccounts(environment);
+    const targetAcc = this.store.state.accounts.find((a) => a.environment === environment);
+    const prevSubMap = new Map(
+      (targetAcc?.subAccounts ?? []).map((sa) => [sa.accountId, sa])
+    );
+
     const activeSubId =
+      (options?.preferredAccountId &&
+      subAccounts.some((s) => s.accountId === options.preferredAccountId)
+        ? options.preferredAccountId
+        : undefined) ??
+      (targetAcc?.accountId && subAccounts.some((s) => s.accountId === targetAcc.accountId)
+        ? targetAcc.accountId
+        : undefined) ??
       this.capitalAdapter.getCurrentAccountId(environment) ??
       subAccounts.find((s) => s.preferred)?.accountId ??
       subAccounts[0]?.accountId ??
@@ -73,66 +118,117 @@ export class RiskAndOmsEngine {
     const selectedSub =
       subAccounts.find((s) => s.accountId === activeSubId) ?? subAccounts[0];
 
-    let changed = false;
-    const targetAcc = this.store.state.accounts.find((a) => a.environment === environment);
-    if (targetAcc && selectedSub) {
-      const equity = Number((selectedSub.balance + selectedSub.profitLoss).toFixed(2));
-      const availableMargin = Number(selectedSub.available.toFixed(2));
-      // Capital.com balance.deposit is total cash/deposited balance, NOT margin locked in open trades.
-      // Locked/used margin is the difference between account equity and available funds.
-      const usedMargin = Math.max(0, Number((equity - availableMargin).toFixed(2)));
-      if (
-        targetAcc.accountId !== selectedSub.accountId ||
-        targetAcc.balance !== selectedSub.balance ||
-        targetAcc.equity !== equity ||
-        targetAcc.availableMargin !== availableMargin
-      ) {
-        changed = true;
+    const fullSweep = options?.fullSubAccountSweep !== false;
+    const exposedSubIds = new Set<string>([
+      ...this.store.state.positions
+        .filter((p) => p.environment === environment && p.status === 'OPEN')
+        .map((p) => p.accountId),
+      ...this.store.state.orders
+        .filter(
+          (o) =>
+            o.environment === environment &&
+            o.orderType !== 'MARKET' &&
+            (o.state === 'CONFIRMED' || o.state === 'SUBMITTED')
+        )
+        .map((o) => o.accountId),
+    ]);
+
+    const subsToQuery =
+      fullSweep || subAccounts.length <= 1
+        ? subAccounts
+        : subAccounts.filter(
+            (s) =>
+              s.accountId === activeSubId ||
+              exposedSubIds.has(s.accountId) ||
+              s.balance !== 0 ||
+              s.deposit !== 0 ||
+              s.profitLoss !== 0 ||
+              s.available !== 0
+          );
+
+    const liveOpen: Position[] = [];
+    const liveWorking: OrderCommand[] = [];
+    const activityQuotes: MarketQuote[] = [];
+    let queriedSubIds = new Set<string>();
+
+    const adapterAny = this.capitalAdapter as unknown as {
+      fetchAllSubAccountsActivity?: (
+        env: BrokerEnvironment,
+        subs: BrokerSubAccount[],
+        restoreId?: string | null
+      ) => Promise<{
+        positionsByAccount: Map<string, Position[]>;
+        ordersByAccount: Map<string, OrderCommand[]>;
+        quotes: MarketQuote[];
+        queriedAccountIds: string[];
+      }>;
+    };
+
+    if (typeof adapterAny.fetchAllSubAccountsActivity === 'function' && subsToQuery.length > 0) {
+      const activity = await adapterAny.fetchAllSubAccountsActivity(
+        environment,
+        subsToQuery,
+        activeSubId
+      );
+      queriedSubIds = new Set(activity.queriedAccountIds);
+      for (const list of activity.positionsByAccount.values()) {
+        liveOpen.push(...list);
       }
-      targetAcc.accountId = selectedSub.accountId;
-      targetAcc.accountName = selectedSub.accountName;
-      targetAcc.currency = selectedSub.currency;
-      targetAcc.balance = selectedSub.balance;
-      targetAcc.equity = equity;
-      targetAcc.availableMargin = availableMargin;
-      targetAcc.usedMargin = usedMargin;
-      targetAcc.unrealizedPnl = selectedSub.profitLoss;
-      targetAcc.peakEquity = Math.max(targetAcc.peakEquity || 0, targetAcc.equity);
-      targetAcc.connected = true;
-      targetAcc.mode = environment === 'LIVE' ? 'CAPITAL_LIVE' : 'CAPITAL_DEMO';
-      targetAcc.lastReconciledAt = nowIso;
-      targetAcc.subAccounts = subAccounts;
+      for (const list of activity.ordersByAccount.values()) {
+        liveWorking.push(...list);
+      }
+      activityQuotes.push(...activity.quotes);
+    } else {
+      const accountId =
+        selectedSub?.accountId ?? targetAcc?.accountId ?? `${environment.toLowerCase()}-account`;
+      const [posRes, woRes] = await Promise.all([
+        this.capitalAdapter.fetchPositions(environment, accountId),
+        this.capitalAdapter.fetchWorkingOrders(environment, accountId),
+      ]);
+      queriedSubIds.add(accountId);
+      const subName = selectedSub?.accountName ?? targetAcc?.accountName;
+      liveOpen.push(...posRes.positions.map((p) => ({ ...p, accountName: subName })));
+      liveWorking.push(...woRes.orders.map((o) => ({ ...o, accountName: subName })));
+      activityQuotes.push(...posRes.quotes, ...woRes.quotes);
     }
 
-    const accountId = targetAcc?.accountId ?? `${environment.toLowerCase()}-account`;
-
-    // Reconcile open positions from Capital.com
-    const { positions: liveOpen, quotes: posQuotes } = await this.capitalAdapter.fetchPositions(
-      environment,
-      accountId
-    );
-    for (const q of posQuotes) {
+    for (const q of activityQuotes) {
       this.marketFeed.upsertQuote(environment, q);
     }
 
+    let changed = false;
     const envQuotes = this.marketFeed.getAllQuotes(environment);
-    const acctCurrency = targetAcc?.currency ?? 'USD';
+    const subCurrencyMap = new Map(subAccounts.map((s) => [s.accountId, s.currency]));
+    const defaultCurrency = selectedSub?.currency ?? targetAcc?.currency ?? 'USD';
+
     const liveOpenDealIds = new Set(liveOpen.map((p) => p.dealId));
     for (const lp of liveOpen) {
       const inst = this.store.state.instruments.find((i) => i.brokerEpic === lp.brokerEpic);
-      const rate = getQuoteToAccountRate(inst?.quoteCurrency ?? 'USD', acctCurrency, envQuotes);
-      const marginPct = inst ? inst.spec.marginFactorPct / 100 : (lp.marginUsed > 0 && lp.entryPrice * lp.size > 0 ? lp.marginUsed / (lp.entryPrice * lp.size) : 0.005);
+      const acctCurr = subCurrencyMap.get(lp.accountId) ?? defaultCurrency;
+      const rate = getQuoteToAccountRate(inst?.quoteCurrency ?? 'USD', acctCurr, envQuotes);
+      const marginPct = inst
+        ? inst.spec.marginFactorPct / 100
+        : lp.marginUsed > 0 && lp.entryPrice * lp.size > 0
+        ? lp.marginUsed / (lp.entryPrice * lp.size)
+        : 0.005;
       const contractSize = inst?.spec.contractSize ?? 1;
       lp.marginUsed = Number((lp.entryPrice * lp.size * contractSize * rate * marginPct).toFixed(2));
-      lp.leverageUsed = inst?.spec.leverageMax ?? (marginPct > 0 ? Math.max(1, Math.round(1 / marginPct)) : 200);
+      lp.leverageUsed =
+        inst?.spec.leverageMax ?? (marginPct > 0 ? Math.max(1, Math.round(1 / marginPct)) : 200);
     }
 
     const prevOpen = this.store.state.positions.filter(
       (p) => p.environment === environment && p.status === 'OPEN'
     );
     const closedByBroker: Position[] = [];
+    const preservedUnqueriedOpen: Position[] = [];
 
     for (const prev of prevOpen) {
+      // Only detect broker closure on sub-accounts actually queried in this cycle
+      if (!queriedSubIds.has(prev.accountId)) {
+        preservedUnqueriedOpen.push(prev);
+        continue;
+      }
       if (!liveOpenDealIds.has(prev.dealId)) {
         const liveQ = this.marketFeed.getQuote(environment, prev.brokerEpic);
         const closePrice =
@@ -141,7 +237,8 @@ export class RiskAndOmsEngine {
             : liveQ?.ask ?? prev.currentAsk ?? prev.entryPrice;
         const inst = this.store.state.instruments.find((i) => i.brokerEpic === prev.brokerEpic);
         const contractSize = inst?.spec.contractSize ?? 1;
-        const rate = getQuoteToAccountRate(inst?.quoteCurrency ?? 'USD', acctCurrency, envQuotes);
+        const acctCurr = subCurrencyMap.get(prev.accountId) ?? defaultCurrency;
+        const rate = getQuoteToAccountRate(inst?.quoteCurrency ?? 'USD', acctCurr, envQuotes);
         const realized =
           (prev.direction === 'BUY'
             ? (closePrice - prev.entryPrice) * prev.size * contractSize
@@ -166,19 +263,20 @@ export class RiskAndOmsEngine {
           environment,
           action: 'POSITION_CLOSED_BY_BROKER',
           correlationId: prev.dealId,
-          summary: `${prev.direction} ${prev.size} ${prev.brokerEpic} closed externally by broker @ ${closePrice} (P&L ${realizedRounded >= 0 ? '+' : ''}$${realizedRounded.toFixed(2)})`,
+          summary: `${prev.direction} ${prev.size} ${prev.brokerEpic} (${prev.accountName ?? prev.accountId}) closed externally by broker @ ${closePrice} (P&L ${realizedRounded >= 0 ? '+' : ''}$${realizedRounded.toFixed(2)})`,
         });
         this.store.pushNotification({
           category: 'POSITION',
           severity: realizedRounded >= 0 ? 'INFO' : 'WARNING',
           environment,
           title: `Broker Closed Position: ${prev.brokerEpic}`,
-          message: `${prev.direction} ${prev.size} closed @ ${closePrice} · Est. P&L ${realizedRounded >= 0 ? '+' : ''}$${realizedRounded.toFixed(2)}`,
+          message: `${prev.accountName ?? prev.accountId}: ${prev.direction} ${prev.size} closed @ ${closePrice} · Est. P&L ${realizedRounded >= 0 ? '+' : ''}$${realizedRounded.toFixed(2)}`,
         });
       }
     }
 
-    if (prevOpen.length !== liveOpen.length) {
+    const allEnvOpen = [...liveOpen, ...preservedUnqueriedOpen];
+    if (prevOpen.length !== allEnvOpen.length) {
       changed = true;
     }
 
@@ -187,22 +285,100 @@ export class RiskAndOmsEngine {
       (p) => p.environment !== environment || p.status === 'CLOSED'
     );
     const mergedClosed = [...closedByBroker, ...existingOther].slice(0, 120);
-    this.store.state.positions = [...liveOpen, ...mergedClosed];
+    this.store.state.positions = [...allEnvOpen, ...mergedClosed];
 
-    // Reconcile active working orders from Capital.com
-    const { orders: liveWorking, quotes: woQuotes } =
-      await this.capitalAdapter.fetchWorkingOrders(environment, accountId);
-    for (const q of woQuotes) {
-      this.marketFeed.upsertQuote(environment, q);
+    const enrichedSubAccounts: BrokerSubAccount[] = subAccounts.map((sa) => {
+      const subEquity = Number((sa.balance + sa.profitLoss).toFixed(2));
+      const subAvail = Number(sa.available.toFixed(2));
+      const subUsedMargin = Math.max(0, Number((subEquity - subAvail).toFixed(2)));
+      const openPositionCount = allEnvOpen.filter((p) => p.accountId === sa.accountId).length;
+      const workingOrderCount = liveWorking.filter((w) => w.accountId === sa.accountId).length;
+      const prevSub = prevSubMap.get(sa.accountId);
+      return {
+        ...sa,
+        equity: subEquity,
+        usedMargin: subUsedMargin,
+        openPositionCount,
+        workingOrderCount,
+        lastReconciledAt: queriedSubIds.has(sa.accountId)
+          ? nowIso
+          : prevSub?.lastReconciledAt ?? nowIso,
+      };
+    });
+
+    if (targetAcc && selectedSub) {
+      const equity = Number((selectedSub.balance + selectedSub.profitLoss).toFixed(2));
+      const availableMargin = Number(selectedSub.available.toFixed(2));
+      const usedMargin = Math.max(0, Number((equity - availableMargin).toFixed(2)));
+      if (
+        targetAcc.accountId !== selectedSub.accountId ||
+        targetAcc.balance !== selectedSub.balance ||
+        targetAcc.equity !== equity ||
+        targetAcc.availableMargin !== availableMargin ||
+        (targetAcc.subAccounts?.length ?? 0) !== enrichedSubAccounts.length
+      ) {
+        changed = true;
+      }
+      targetAcc.accountId = selectedSub.accountId;
+      targetAcc.accountName = selectedSub.accountName;
+      targetAcc.currency = selectedSub.currency;
+      targetAcc.balance = selectedSub.balance;
+      targetAcc.equity = equity;
+      targetAcc.availableMargin = availableMargin;
+      targetAcc.usedMargin = usedMargin;
+      targetAcc.unrealizedPnl = selectedSub.profitLoss;
+      targetAcc.peakEquity = Math.max(targetAcc.peakEquity || 0, targetAcc.equity);
+      targetAcc.connected = true;
+      targetAcc.mode = environment === 'LIVE' ? 'CAPITAL_LIVE' : 'CAPITAL_DEMO';
+      targetAcc.lastReconciledAt = nowIso;
+      targetAcc.subAccounts = enrichedSubAccounts;
+    }
+
+    const liveWorkingDealIds = new Set(
+      liveWorking.map((w) => w.dealId).filter((d): d is string => Boolean(d))
+    );
+    for (const existing of this.store.state.orders) {
+      if (
+        existing.environment === environment &&
+        existing.orderType !== 'MARKET' &&
+        existing.state === 'CONFIRMED' &&
+        existing.dealId &&
+        queriedSubIds.has(existing.accountId) &&
+        !liveWorkingDealIds.has(existing.dealId)
+      ) {
+        existing.state = liveOpenDealIds.has(existing.dealId) ? 'FILLED' : 'CANCELLED';
+        existing.brokerResponseSummary =
+          existing.state === 'FILLED'
+            ? 'Working order filled into open position'
+            : 'No longer active in Capital.com working orders';
+        existing.updatedAt = nowIso;
+        changed = true;
+      }
     }
 
     const existingOrderMap = new Map(
       this.store.state.orders.map((o) => [o.dealId ?? o.commandId, o])
     );
     for (const wo of liveWorking) {
-      if (wo.dealId && !existingOrderMap.has(wo.dealId)) {
+      if (!wo.dealId) continue;
+      const existing = existingOrderMap.get(wo.dealId);
+      if (!existing) {
         this.store.state.orders.unshift(wo);
         changed = true;
+      } else {
+        if (
+          existing.requestedPrice !== wo.requestedPrice ||
+          existing.stopLoss !== wo.stopLoss ||
+          existing.takeProfit !== wo.takeProfit ||
+          existing.accountName !== wo.accountName
+        ) {
+          existing.requestedPrice = wo.requestedPrice;
+          existing.stopLoss = wo.stopLoss;
+          existing.takeProfit = wo.takeProfit;
+          existing.accountName = wo.accountName ?? existing.accountName;
+          existing.updatedAt = nowIso;
+          changed = true;
+        }
       }
     }
     if (this.store.state.orders.length > 200) {
@@ -212,7 +388,7 @@ export class RiskAndOmsEngine {
     // Auto-reconcile any UNKNOWN commands against confirmed deals, live open positions, or working orders
     const resolvedAnyUnknown = await this.reconcilePendingUnknownOrders(
       environment,
-      liveOpen,
+      allEnvOpen,
       liveWorking
     );
     if (resolvedAnyUnknown) {
@@ -383,28 +559,53 @@ export class RiskAndOmsEngine {
       const openPositions = this.store.state.positions.filter(
         (p) => p.environment === acc.environment && p.status === 'OPEN'
       );
-      let unrealized = 0;
+      const subMap = new Map((acc.subAccounts ?? []).map((sa) => [sa.accountId, sa]));
+      const pnlBySub = new Map<string, number>();
+
       for (const pos of openPositions) {
         const inst = this.store.state.instruments.find(
           (i) => i.brokerEpic === pos.brokerEpic || i.instrumentId === pos.instrumentId
         );
         const q = quotes[pos.brokerEpic];
+        const acctCurr = subMap.get(pos.accountId)?.currency ?? acc.currency;
         if (q) {
           pos.currentBid = q.bid;
           pos.currentAsk = q.ask;
           const markPrice = pos.direction === 'BUY' ? q.bid : q.ask;
           const contractSize = inst?.spec.contractSize ?? 1;
-          const rate = getQuoteToAccountRate(inst?.quoteCurrency ?? 'USD', acc.currency, quotes);
+          const rate = getQuoteToAccountRate(inst?.quoteCurrency ?? 'USD', acctCurr, quotes);
           const pnl =
             (pos.direction === 'BUY'
               ? (markPrice - pos.entryPrice) * pos.size * contractSize
               : (pos.entryPrice - markPrice) * pos.size * contractSize) * rate;
           pos.unrealizedPnl = Number(pnl.toFixed(2));
         }
-        unrealized += pos.unrealizedPnl;
+        pnlBySub.set(pos.accountId, (pnlBySub.get(pos.accountId) ?? 0) + pos.unrealizedPnl);
       }
-      if (openPositions.length > 0) {
-        acc.unrealizedPnl = Number(unrealized.toFixed(2));
+
+      for (const sa of acc.subAccounts ?? []) {
+        const subOpen = openPositions.filter((p) => p.accountId === sa.accountId);
+        sa.openPositionCount = subOpen.length;
+        if (subOpen.length > 0) {
+          sa.profitLoss = Number((pnlBySub.get(sa.accountId) ?? 0).toFixed(2));
+          sa.equity = Number((sa.balance + sa.profitLoss).toFixed(2));
+          sa.usedMargin = Math.max(0, Number((sa.usedMargin ?? 0).toFixed(2)));
+          sa.available = Math.max(0, Number((sa.equity - sa.usedMargin).toFixed(2)));
+        } else {
+          sa.profitLoss = 0;
+          sa.equity = Number(sa.balance.toFixed(2));
+          sa.usedMargin = Math.max(0, Number((sa.equity - sa.available).toFixed(2)));
+        }
+      }
+
+      const activeSubPositions =
+        (acc.subAccounts?.length ?? 0) > 1
+          ? openPositions.filter((p) => p.accountId === acc.accountId)
+          : openPositions;
+      const activeUnrealized = activeSubPositions.reduce((sum, p) => sum + p.unrealizedPnl, 0);
+
+      if (activeSubPositions.length > 0) {
+        acc.unrealizedPnl = Number(activeUnrealized.toFixed(2));
         acc.equity = Number((acc.balance + acc.unrealizedPnl).toFixed(2));
         acc.usedMargin = Math.max(0, Number(acc.usedMargin.toFixed(2)));
         acc.availableMargin = Math.max(0, Number((acc.equity - acc.usedMargin).toFixed(2)));
@@ -422,9 +623,7 @@ export class RiskAndOmsEngine {
     const checks: RiskCheckItem[] = [];
     const reasons: string[] = [];
 
-    const account = state.accounts.find(
-      (a) => a.accountId === req.accountId && a.environment === req.environment
-    );
+    const account = this.resolveTargetAccount(req.environment, req.accountId);
     let inst = state.instruments.find((i) => i.instrumentId === req.instrumentId);
 
     // Refresh authentic dealing rules & live bid/ask from Capital.com when session active
@@ -834,9 +1033,14 @@ export class RiskAndOmsEngine {
         });
       }
 
-      // 8b. Portfolio Exposure Cap
+      // 8b. Portfolio Exposure Cap (scoped to target account / sub-account)
+      const envAcc = state.accounts.find((a) => a.environment === req.environment);
+      const hasMultiSubs = (envAcc?.subAccounts?.length ?? 0) > 1;
       const openPositionsEnv = state.positions.filter(
-        (p) => p.environment === req.environment && p.status === 'OPEN'
+        (p) =>
+          p.environment === req.environment &&
+          p.status === 'OPEN' &&
+          (!hasMultiSubs || p.accountId === account.accountId)
       );
       let existingOpenNotional = 0;
       for (const p of openPositionsEnv) {
@@ -1143,9 +1347,7 @@ export class RiskAndOmsEngine {
     }
 
     const state = this.store.state;
-    const account = state.accounts.find(
-      (a) => a.accountId === req.accountId && a.environment === req.environment
-    );
+    const account = this.resolveTargetAccount(req.environment, req.accountId);
     const inst = state.instruments.find((i) => i.instrumentId === req.instrumentId);
     const policy = state.riskPolicy[req.environment];
 
@@ -1220,8 +1422,13 @@ export class RiskAndOmsEngine {
       if (token.estimatedMargin > account.availableMargin || postReservePct < policy.marginReserveMinPct) {
         reasons.push('TOCTOU: Insufficient available margin at submission time');
       }
+      const envAccGate = state.accounts.find((a) => a.environment === req.environment);
+      const hasMultiSubsGate = (envAccGate?.subAccounts?.length ?? 0) > 1;
       const openCount = state.positions.filter(
-        (p) => p.environment === req.environment && p.status === 'OPEN'
+        (p) =>
+          p.environment === req.environment &&
+          p.status === 'OPEN' &&
+          (!hasMultiSubsGate || p.accountId === account.accountId)
       ).length;
       if (openCount >= policy.maxConcurrentPositions) {
         reasons.push('TOCTOU: Max concurrent positions reached prior to submission');
@@ -1259,9 +1466,7 @@ export class RiskAndOmsEngine {
     token.used = true;
     const req = token.request;
     const state = this.store.state;
-    const account = state.accounts.find(
-      (a) => a.accountId === req.accountId && a.environment === req.environment
-    )!;
+    const account = this.resolveTargetAccount(req.environment, req.accountId)!;
     const inst = state.instruments.find((i) => i.instrumentId === req.instrumentId)!;
 
     this.recentOrderTimestamps.push(Date.now());
@@ -1283,6 +1488,7 @@ export class RiskAndOmsEngine {
       dealId: null,
       environment: req.environment,
       accountId: req.accountId,
+      accountName: account.accountName,
       instrumentId: req.instrumentId,
       brokerEpic: inst.brokerEpic,
       specVersion: token.specVersion,
@@ -1315,15 +1521,19 @@ export class RiskAndOmsEngine {
 
     try {
       command.state = 'SUBMITTED';
-      const submitRes = await this.capitalAdapter.submitOrder(req.environment, {
-        epic: inst.brokerEpic,
-        direction: req.direction,
-        size: req.requestedSize,
-        orderType: req.orderType,
-        level: req.orderType === 'MARKET' ? undefined : roundedLimit ?? undefined,
-        stopLevel: roundedStop,
-        profitLevel: roundedTarget,
-      });
+      const submitRes = await this.capitalAdapter.submitOrder(
+        req.environment,
+        {
+          epic: inst.brokerEpic,
+          direction: req.direction,
+          size: req.requestedSize,
+          orderType: req.orderType,
+          level: req.orderType === 'MARKET' ? undefined : roundedLimit ?? undefined,
+          stopLevel: roundedStop,
+          profitLevel: roundedTarget,
+        },
+        req.accountId
+      );
       command.dealReference = submitRes.dealReference;
       const confirm = await this.capitalAdapter.getConfirmation(
         req.environment,
@@ -1348,7 +1558,11 @@ export class RiskAndOmsEngine {
           command.brokerResponseSummary = `Capital.com ${req.environment} deal confirmed (${positionDealId})`;
         }
         // Sync authoritative Capital.com positions, working orders, and account balances
-        await this.reconcileBrokerState(req.environment);
+        try {
+          await this.reconcileBrokerState(req.environment);
+        } catch {
+          // Broker deal already ACCEPTED; follow-up periodic reconcile will refresh portfolio
+        }
       } else {
         command.state = 'REJECTED';
         command.rejectReason = confirm.reason ?? confirm.status ?? 'Rejected by Capital.com';
@@ -1479,7 +1693,7 @@ export class RiskAndOmsEngine {
       throw new Error(`Capital.com ${pos.environment} session inactive — cannot close position`);
     }
 
-    const res = await this.capitalAdapter.closePosition(pos.environment, pos.dealId);
+    const res = await this.capitalAdapter.closePosition(pos.environment, pos.dealId, pos.accountId);
     let closePrice = pos.direction === 'BUY' ? pos.currentBid : pos.currentAsk;
     if (res.dealReference) {
       try {
@@ -1556,7 +1770,13 @@ export class RiskAndOmsEngine {
 
     const roundedSl = this.roundToTick(stopLoss, inst?.spec.tickSize);
     const roundedTp = this.roundToTick(takeProfit, inst?.spec.tickSize);
-    await this.capitalAdapter.amendPosition(pos.environment, pos.dealId, roundedSl, roundedTp);
+    await this.capitalAdapter.amendPosition(
+      pos.environment,
+      pos.dealId,
+      roundedSl,
+      roundedTp,
+      pos.accountId
+    );
     await this.reconcileBrokerState(pos.environment);
 
     this.store.appendAudit({
@@ -1580,7 +1800,7 @@ export class RiskAndOmsEngine {
 
     cmd.state = 'CANCEL_PENDING';
     cmd.updatedAt = new Date().toISOString();
-    await this.capitalAdapter.cancelWorkingOrder(cmd.environment, cmd.dealId);
+    await this.capitalAdapter.cancelWorkingOrder(cmd.environment, cmd.dealId, cmd.accountId);
     cmd.state = 'CANCELLED';
     cmd.brokerResponseSummary = `Working order cancelled on Capital.com ${cmd.environment}`;
     cmd.updatedAt = new Date().toISOString();

@@ -357,7 +357,7 @@ export function AtheerAiView() {
         {liveNeedsArming && (
           <div className="p-2.5 rounded bg-[var(--warning)]/10 border border-[var(--warning)]/40 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-[var(--warning)]">
-              LIVE account is currently DISARMED. Owner confirmation ("ARM LIVE EXECUTION") is required before ATIE submits live broker orders.
+              LIVE account is currently DISARMED. Click Arm LIVE Execution in Demo / Live Selector to activate live broker order routing.
             </span>
             <button
               type="button"

@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { KeyRound, ShieldAlert, Trash2 } from 'lucide-react';
+import { KeyRound, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
 import { useTrading } from '../context/TradingContext.tsx';
 import { api } from '../services/apiClient.ts';
 import type { BrokerEnvironment } from '../types/trading.ts';
 
 export function BrokerConnectionsView() {
-  const { snapshot, setScreen } = useTrading();
+  const { snapshot, setScreen, runAction } = useTrading();
   if (!snapshot) return null;
 
   return (
@@ -17,34 +17,57 @@ export function BrokerConnectionsView() {
             Capital.com Demo and Live endpoints are strictly isolated at adapter, session, and account levels.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setScreen('api_credentials')}
-          className="px-3.5 py-2 text-xs font-semibold rounded-md bg-[var(--accent-gold)] text-[var(--accent-gold-fg)]"
-        >
-          Manage API Vault
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              runAction(
+                () => api.reconcileBrokerNow(),
+                'Synchronized primary & all sub-accounts with Capital.com'
+              )
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent-teal)]"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Sync All Accounts
+          </button>
+          <button
+            type="button"
+            onClick={() => setScreen('api_credentials')}
+            className="px-3.5 py-2 text-xs font-semibold rounded-md bg-[var(--accent-gold)] text-[var(--accent-gold-fg)]"
+          >
+            Manage API Vault
+          </button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
         {snapshot.accounts.map((acc) => {
           const isDemo = acc.environment === 'DEMO';
+          const vault = snapshot.vaultStatus[acc.environment];
+          const isLiveSessionActive = Boolean(vault?.sessionActive && acc.connected);
+          const subAccounts = acc.subAccounts ?? [];
+          const envTotalEquity =
+            subAccounts.length > 0
+              ? subAccounts.reduce((sum, sa) => sum + (sa.equity ?? sa.balance + sa.profitLoss), 0)
+              : acc.equity;
+
           return (
             <div
-              key={acc.accountId}
+              key={acc.environment}
               className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-5 space-y-3"
             >
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <div>
                   <div className="font-mono text-xs font-semibold text-[var(--accent-teal)]">
-                    {acc.environment}
+                    {acc.environment} · ACTIVE SUB-ACCOUNT
                   </div>
                   <h2 className="font-display text-lg font-bold">{acc.accountName}</h2>
                 </div>
                 <span
-                  className={`font-mono text-xs font-semibold ${
-                    !acc.connected
-                      ? 'text-[var(--text-muted)]'
+                  className={`font-mono text-xs font-semibold text-right ${
+                    !isLiveSessionActive
+                      ? 'text-[var(--negative)]'
                       : isDemo
                       ? 'text-[var(--demo-blue)]'
                       : acc.liveArmed
@@ -52,32 +75,133 @@ export function BrokerConnectionsView() {
                       : 'text-[var(--warning)]'
                   }`}
                 >
-                  {!acc.connected
-                    ? 'DISCONNECTED'
+                  {!isLiveSessionActive
+                    ? 'SESSION INACTIVE'
                     : isDemo
                     ? 'CONNECTED · CAPITAL DEMO'
                     : acc.liveArmed
-                    ? 'LIVE ARMED'
-                    : 'DISARMED'}
+                    ? 'SESSION ACTIVE · LIVE ARMED'
+                    : 'SESSION ACTIVE · DISARMED'}
                 </span>
               </div>
               <div className="text-xs font-mono text-[var(--text-muted)] break-all">
                 Host: {acc.apiHost}
               </div>
-              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[var(--border-subtle)] text-xs font-mono tabular-nums">
+              {!isLiveSessionActive && vault?.lastError && (
+                <div className="text-[11px] text-[var(--negative)] bg-[var(--negative)]/10 border border-[var(--negative)]/30 rounded p-2">
+                  {vault.lastError}
+                </div>
+              )}
+              <div className="grid grid-cols-4 gap-2 pt-2 border-t border-[var(--border-subtle)] text-xs font-mono tabular-nums">
                 <div>
-                  <div className="text-[11px] text-[var(--text-muted)]">Equity</div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    {isLiveSessionActive ? 'Active Equity' : 'Cached Equity'}
+                  </div>
                   <div className="font-semibold">${acc.equity.toFixed(2)}</div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-[var(--text-muted)]">Avail Margin</div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    {isLiveSessionActive ? 'Avail Margin' : 'Cached Margin'}
+                  </div>
                   <div className="font-semibold">${acc.availableMargin.toFixed(2)}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[var(--text-muted)]">Combined Total</div>
+                  <div className="font-semibold">${envTotalEquity.toFixed(2)}</div>
                 </div>
                 <div>
                   <div className="text-[11px] text-[var(--text-muted)]">Currency</div>
                   <div className="font-semibold">{acc.currency}</div>
                 </div>
               </div>
+
+              {subAccounts.length > 0 && (
+                <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-[var(--text-secondary)]">
+                      Linked Capital.com Sub-Accounts ({subAccounts.length})
+                    </span>
+                    <span className="font-mono text-[var(--text-muted)]">
+                      {isLiveSessionActive ? 'Synchronized' : 'Cached Snapshot'}
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {subAccounts.map((sa) => {
+                      const isActiveSub = sa.accountId === acc.accountId;
+                      const saEquity = sa.equity ?? sa.balance + sa.profitLoss;
+                      const maskedId =
+                        sa.accountId.length > 6
+                          ? `${sa.accountId.slice(0, 4)}***${sa.accountId.slice(-3)}`
+                          : sa.accountId;
+                      return (
+                        <div
+                          key={sa.accountId}
+                          className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md border text-xs ${
+                            isActiveSub
+                              ? 'bg-[var(--bg-surface-elevated)] border-[var(--accent-teal)]/60'
+                              : 'bg-[var(--bg-input)] border-[var(--border-subtle)]'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-[var(--text-primary)]">
+                                {sa.accountName}
+                              </span>
+                              {sa.preferred && (
+                                <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-[var(--bg-surface)] text-[var(--text-muted)] border border-[var(--border-subtle)]">
+                                  PRIMARY
+                                </span>
+                              )}
+                              {isActiveSub && (
+                                <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-[var(--accent-teal)]/15 text-[var(--accent-teal)] font-semibold">
+                                  ACTIVE
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-mono text-[var(--text-muted)] mt-0.5">
+                              ID {maskedId} · {sa.currency} · {sa.openPositionCount ?? 0} open ·{' '}
+                              {sa.workingOrderCount ?? 0} working
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3 font-mono tabular-nums">
+                            <div className="text-right">
+                              <div className="font-semibold">${saEquity.toFixed(2)}</div>
+                              <div className="text-[10px] text-[var(--text-muted)]">
+                                Avail ${sa.available.toFixed(2)} · P&amp;L{' '}
+                                {sa.profitLoss >= 0 ? '+' : ''}${sa.profitLoss.toFixed(2)}
+                              </div>
+                            </div>
+                            {isLiveSessionActive && !isActiveSub && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  runAction(
+                                    () => api.switchSubAccount(acc.environment, sa.accountId),
+                                    `Switched ${acc.environment} to ${sa.accountName}`
+                                  )
+                                }
+                                className="px-2.5 py-1 text-[11px] font-semibold rounded border border-[var(--border-strong)] hover:border-[var(--accent-teal)] text-[var(--text-primary)]"
+                              >
+                                Select Active
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {!isLiveSessionActive && (
+                <button
+                  type="button"
+                  onClick={() => setScreen('api_credentials')}
+                  className="w-full py-1.5 text-[11px] font-semibold rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-input)] text-[var(--text-primary)]"
+                >
+                  Authenticate {acc.environment} Credentials in API Vault
+                </button>
+              )}
             </div>
           );
         })}
@@ -143,6 +267,8 @@ export function ApiCredentialsView() {
                   onClick={() => {
                     setTargetEnv(env);
                     setLabel(`Capital.com · ${env}`);
+                    setApiKey('');
+                    setPassword('');
                   }}
                   className={`px-3 py-1 text-xs font-mono rounded ${
                     targetEnv === env
@@ -199,6 +325,11 @@ export function ApiCredentialsView() {
                 className="w-full px-3 py-2 font-mono rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]"
               />
             </div>
+            <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-[11px] text-[var(--text-secondary)] leading-relaxed">
+              Use the <strong className="text-[var(--text-primary)]">API Key Custom Password</strong> set under Capital.com{' '}
+              <em>Settings &rarr; API integrations</em> (not your main login password). {targetEnv} requires an API key created under your{' '}
+              <strong className="text-[var(--text-primary)]">{targetEnv}</strong> profile with 2FA enabled.
+            </div>
           </div>
 
           <div className="flex items-center justify-between gap-2 pt-2">
@@ -221,10 +352,20 @@ export function ApiCredentialsView() {
             </h2>
             <span
               className={`font-mono text-xs font-semibold ${
-                vault.sessionActive ? 'text-[var(--positive)]' : 'text-[var(--text-muted)]'
+                vault.sessionActive
+                  ? 'text-[var(--positive)]'
+                  : vault.lastError
+                  ? 'text-[var(--negative)]'
+                  : 'text-[var(--text-muted)]'
               }`}
             >
-              {vault.sessionActive ? 'SESSION ACTIVE' : vault.hasCredentials ? 'STAGED' : 'NOT STAGED'}
+              {vault.sessionActive
+                ? 'SESSION ACTIVE'
+                : vault.lastError
+                ? 'AUTH FAILED (RE-ENTER)'
+                : vault.hasCredentials
+                ? 'STAGED'
+                : 'NOT STAGED'}
             </span>
           </div>
 
@@ -289,8 +430,7 @@ export function ApiCredentialsView() {
 }
 
 export function EnvironmentSelectorView() {
-  const { snapshot, runAction } = useTrading();
-  const [confirmPhrase, setConfirmPhrase] = useState('');
+  const { snapshot, runAction, setScreen } = useTrading();
   if (!snapshot) return null;
 
   const liveAcc = snapshot.accounts.find((a) => a.environment === 'LIVE');
@@ -301,7 +441,7 @@ export function EnvironmentSelectorView() {
       <div>
         <h1 className="font-display text-xl font-bold">Demo / Live Environment Selector</h1>
         <p className="text-xs text-[var(--text-secondary)]">
-          Explicit environment isolation. Live execution requires an active Live Capital.com session and explicit phrase confirmation.
+          Explicit environment isolation. Live execution requires an active Capital.com LIVE session and owner activation.
         </p>
       </div>
 
@@ -333,7 +473,7 @@ export function EnvironmentSelectorView() {
             LIVE ENVIRONMENT · REAL CAPITAL
           </div>
           <h2 className="font-display text-lg font-bold">
-            Live-Primary ({liveAcc?.liveArmed ? 'ARMED' : 'DISARMED'})
+            Live-Primary ({liveVault.sessionActive ? (liveAcc?.liveArmed ? 'ACTIVE & ARMED' : 'SESSION ACTIVE · READY TO ARM') : 'SESSION OFFLINE'})
           </h2>
           <p className="text-xs text-[var(--text-secondary)]">
             Pinned to https://api-capital.backend-capital.com/api/v1. Vault session:{' '}
@@ -341,33 +481,54 @@ export function EnvironmentSelectorView() {
             <strong className="font-mono">{snapshot.riskPolicy.LIVE.allowAutomatedTrading ? 'ENABLED' : 'DISABLED'}</strong>. Arming authorizes both manual tickets and policy-gated automated strategies/ATIE on LIVE.
           </p>
 
-          {!liveAcc?.liveArmed ? (
-            <div className="space-y-2 pt-1">
-              <input
-                type="text"
-                value={confirmPhrase}
-                onChange={(e) => setConfirmPhrase(e.target.value)}
-                placeholder='Type "ARM LIVE EXECUTION" to arm'
-                className="w-full px-3 py-2 text-xs font-mono rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]"
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  runAction(
-                    () =>
-                      api.switchEnvironment({
-                        environment: 'LIVE',
-                        armLive: true,
-                        confirmPhrase,
-                      }),
-                    'LIVE execution armed and selected'
-                  )
-                }
-                className="w-full py-2 text-xs font-semibold rounded-md bg-[var(--live-crimson)] text-white"
-              >
-                Arm & Switch to LIVE
-              </button>
+          {!liveVault.sessionActive && (
+            <div className="rounded border border-[var(--negative)]/30 bg-[var(--negative)]/10 p-3 text-[11px] space-y-2">
+              <div className="text-[var(--negative)] leading-relaxed">
+                {liveVault.lastError ?? 'Capital.com LIVE Vault session is not currently active.'}
+              </div>
+              <div className="text-[var(--text-secondary)]">
+                Re-enter fresh LIVE credentials (login email, Live API key, and API Key Custom Password) in the API Vault below to establish a new Capital.com LIVE session.
+              </div>
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setScreen('api_credentials')}
+                  className="px-3 py-1.5 rounded bg-[var(--accent-gold)] text-[var(--accent-gold-fg)] font-semibold"
+                >
+                  Open API Vault (Enter LIVE Credentials)
+                </button>
+                {liveVault.hasCredentials && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      runAction(() => api.testVaultCredentials('LIVE'), 'Reconnected Capital.com LIVE session')
+                    }
+                    className="px-3 py-1.5 rounded bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-semibold"
+                  >
+                    Retry Stored Credentials
+                  </button>
+                )}
+              </div>
             </div>
+          )}
+
+          {!liveAcc?.liveArmed ? (
+            <button
+              type="button"
+              onClick={() =>
+                runAction(
+                  () =>
+                    api.switchEnvironment({
+                      environment: 'LIVE',
+                      armLive: true,
+                    }),
+                  'LIVE execution armed and selected'
+                )
+              }
+              className="w-full py-2 text-xs font-semibold rounded-md bg-[var(--live-crimson)] text-white"
+            >
+              Arm & Switch to LIVE
+            </button>
           ) : (
             <button
               type="button"

@@ -499,7 +499,24 @@ async function startServer() {
       );
     }
 
-    await riskOms.reconcileBrokerState(environment);
+    const prevSelectedId = store.state.accounts.find((a) => a.environment === environment)?.accountId;
+    const preferredAccountId =
+      prevSelectedId && authRes.accounts.some((sa) => sa.accountId === prevSelectedId)
+        ? prevSelectedId
+        : authRes.currentAccountId ?? undefined;
+
+    if (preferredAccountId && capitalAdapter.getCurrentAccountId(environment) !== preferredAccountId) {
+      try {
+        await capitalAdapter.switchSubAccount(environment, preferredAccountId);
+      } catch {
+        // Fallback to broker default if sub-account switch fails
+      }
+    }
+
+    await riskOms.reconcileBrokerState(environment, {
+      fullSubAccountSweep: true,
+      preferredAccountId,
+    });
     const subscribedEpics = startCapitalStream(environment);
 
     store.state.diagnostics.unshift({
@@ -507,7 +524,7 @@ async function startServer() {
       timestamp: new Date().toISOString(),
       environment,
       channel: 'REST',
-      event: `Capital.com ${environment} authenticated, reconciled ${instruments.length} markets & subscribed ${subscribedEpics.length} WS streams`,
+      event: `Capital.com ${environment} authenticated, synced ${authRes.accounts.length} account(s) & ${instruments.length} markets (${subscribedEpics.length} WS streams)`,
       status: 'CONNECTED',
       latencyMs: authRes.latencyMs,
     });
@@ -931,7 +948,14 @@ async function startServer() {
     }
     try {
       await capitalAdapter.switchSubAccount(environment, accountId);
-      await riskOms.reconcileBrokerState(environment);
+      const envAcc = store.state.accounts.find((a) => a.environment === environment);
+      if (envAcc) {
+        envAcc.accountId = accountId;
+      }
+      await riskOms.reconcileBrokerState(environment, {
+        fullSubAccountSweep: true,
+        preferredAccountId: accountId,
+      });
       store.appendAudit({
         actor: 'Owner',
         domain: 'BROKER',
@@ -1025,21 +1049,21 @@ async function startServer() {
     const creds = {
       apiKey: apiKey.trim(),
       identifier: identifier.trim(),
-      password: password.trim(),
+      password,
     };
 
-    store.saveCredentials(environment, creds);
     const vault = store.state.vaultStatus[environment];
-    vault.hasCredentials = true;
-    vault.label = label?.trim() || `Capital.com ${environment}`;
-    vault.identifierMasked =
-      identifier.length > 4
-        ? `${identifier.slice(0, 2)}***${identifier.slice(-3)}`
-        : '***';
     vault.lastTestedAt = new Date().toISOString();
 
     try {
       const { latencyMs, epicsCount } = await hydrateCapitalSession(environment, creds);
+      store.saveCredentials(environment, creds);
+      vault.hasCredentials = true;
+      vault.label = label?.trim() || `Capital.com ${environment}`;
+      vault.identifierMasked =
+        creds.identifier.length > 4
+          ? `${creds.identifier.slice(0, 2)}***${creds.identifier.slice(-3)}`
+          : '***';
       if (environment === 'DEMO') {
         store.state.activeEnvironment = 'DEMO';
         store.state.activeMode = 'CAPITAL_DEMO';
@@ -1065,6 +1089,11 @@ async function startServer() {
         amendCancel: 'NOT_TESTED',
         readDealsPositions: 'NOT_TESTED',
       };
+      const failAcc = store.state.accounts.find((a) => a.environment === environment);
+      if (failAcc && !capitalAdapter.hasActiveSession(environment)) {
+        failAcc.connected = false;
+        if (environment === 'LIVE') failAcc.liveArmed = false;
+      }
       store.state.diagnostics.unshift({
         id: `diag-${Date.now()}`,
         timestamp: new Date().toISOString(),
@@ -1086,19 +1115,59 @@ async function startServer() {
       res.status(400).json({ error: 'Invalid environment' });
       return;
     }
+    const vault = store.state.vaultStatus[environment];
+    vault.lastTestedAt = new Date().toISOString();
+
+    // If a live Capital.com session token is already active, verify it via /ping + reconciliation
+    // rather than tearing down or spamming a redundant POST /session request.
+    if (capitalAdapter.hasActiveSession(environment)) {
+      const start = Date.now();
+      const pingOk = await capitalAdapter.ping(environment);
+      if (pingOk) {
+        try {
+          await riskOms.reconcileBrokerState(environment, { fullSubAccountSweep: true });
+        } catch {
+          // Non-fatal; /ping already confirmed live session
+        }
+        vault.sessionActive = true;
+        vault.lastError = null;
+        vault.capabilities = {
+          readAccount: 'ENABLED',
+          readMarketData: 'ENABLED',
+          createOrder: 'ENABLED',
+          amendCancel: 'ENABLED',
+          readDealsPositions: 'ENABLED',
+        };
+        store.save();
+        broadcast({ type: 'SNAPSHOT_UPDATED' });
+        res.json({ verified: true, latencyMs: Date.now() - start, vaultStatus: vault });
+        return;
+      }
+    }
+
     const creds = store.loadCredentials(environment);
     if (!creds) {
       res.status(400).json({ error: `No credentials staged for ${environment}` });
       return;
     }
-    const vault = store.state.vaultStatus[environment];
-    vault.lastTestedAt = new Date().toISOString();
     try {
       const { latencyMs } = await hydrateCapitalSession(environment, creds);
       res.json({ verified: true, latencyMs, vaultStatus: vault });
     } catch (err) {
       vault.sessionActive = false;
       vault.lastError = err instanceof Error ? err.message : 'Test failed';
+      vault.capabilities = {
+        readAccount: 'DISABLED',
+        readMarketData: 'DISABLED',
+        createOrder: 'NOT_TESTED',
+        amendCancel: 'NOT_TESTED',
+        readDealsPositions: 'NOT_TESTED',
+      };
+      const failAcc = store.state.accounts.find((a) => a.environment === environment);
+      if (failAcc) {
+        failAcc.connected = false;
+        if (environment === 'LIVE') failAcc.liveArmed = false;
+      }
       store.save();
       broadcast({ type: 'SNAPSHOT_UPDATED' });
       res.status(400).json({ verified: false, error: vault.lastError });
@@ -1164,12 +1233,24 @@ async function startServer() {
   app.post('/api/v1/environment', requireOperatorAuth, async (req, res) => {
     const parsed = parseRequestBody(environmentSwitchSchema, req, res);
     if (!parsed) return;
-    const { environment, armLive, confirmPhrase } = parsed;
+    const { environment, armLive } = parsed;
     const liveAcc = store.state.accounts.find((a) => a.environment === 'LIVE');
     if (armLive === true && liveAcc) {
-      if (confirmPhrase !== 'ARM LIVE EXECUTION') {
-        res.status(400).json({ error: 'Confirmation phrase "ARM LIVE EXECUTION" required' });
-        return;
+      if (!capitalAdapter.hasActiveSession('LIVE')) {
+        const liveCreds = store.loadCredentials('LIVE');
+        if (liveCreds) {
+          try {
+            await hydrateCapitalSession('LIVE', liveCreds);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Live session authentication failed';
+            store.state.vaultStatus.LIVE.sessionActive = false;
+            store.state.vaultStatus.LIVE.lastError = msg;
+            store.save();
+            broadcast({ type: 'SNAPSHOT_UPDATED' });
+            res.status(400).json({ error: msg });
+            return;
+          }
+        }
       }
       if (!capitalAdapter.hasActiveSession('LIVE')) {
         res.status(400).json({
@@ -1351,11 +1432,21 @@ async function startServer() {
   app.post('/api/v1/oms/reconcile', requireOperatorAuth, async (req, res) => {
     try {
       const env = store.state.activeEnvironment;
-      if (!capitalAdapter.hasActiveSession(env)) {
+      const otherEnv: BrokerEnvironment = env === 'DEMO' ? 'LIVE' : 'DEMO';
+      if (!capitalAdapter.hasActiveSession(env) && !capitalAdapter.hasActiveSession(otherEnv)) {
         res.status(400).json({ error: `Capital.com ${env} session inactive` });
         return;
       }
-      const result = await riskOms.reconcileBrokerState(env);
+      let totalClosed = 0;
+      let anyChanged = false;
+      const syncedEnvs: BrokerEnvironment[] = [];
+      for (const targetEnv of [env, otherEnv] as const) {
+        if (!capitalAdapter.hasActiveSession(targetEnv)) continue;
+        const result = await riskOms.reconcileBrokerState(targetEnv, { fullSubAccountSweep: true });
+        totalClosed += result.closedPositions.length;
+        if (result.changed) anyChanged = true;
+        syncedEnvs.push(targetEnv);
+      }
       const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
       store.appendAudit({
         actor: sess?.actor || 'Owner',
@@ -1363,11 +1454,11 @@ async function startServer() {
         environment: env,
         action: 'MANUAL_BROKER_RECONCILE',
         correlationId: `recon-${Date.now()}`,
-        summary: `Synced Capital.com ${env} positions, working orders, and unresolved commands`,
+        summary: `Synced Capital.com ${syncedEnvs.join(' & ')} primary + all sub-accounts, positions, and working orders`,
       });
       store.save();
       broadcast({ type: 'SNAPSHOT_UPDATED' });
-      res.json({ ok: true, closedPositions: result.closedPositions.length, changed: result.changed });
+      res.json({ ok: true, closedPositions: totalClosed, changed: anyChanged });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Broker sync failed' });
     }
@@ -2452,28 +2543,46 @@ async function startServer() {
 
   let isReconciling = false;
   let lastQuoteSweepMs = 0;
+  let reconcileCycleCount = 0;
   const runReconcileCycle = async () => {
     if (isReconciling) return;
     isReconciling = true;
+    reconcileCycleCount += 1;
     try {
       const env = store.state.activeEnvironment;
-      if (!capitalAdapter.hasActiveSession(env)) return;
+      const otherEnv: BrokerEnvironment = env === 'DEMO' ? 'LIVE' : 'DEMO';
+      const fullSubSweep = reconcileCycleCount % 4 === 1;
 
-      const { closedPositions, changed } = await riskOms.reconcileBrokerState(env);
-      const supervisionEvents = await positionSupervision
-        .runSupervisionSweep(env, false)
-        .catch(() => []);
-      if (closedPositions.length > 0) {
-        broadcast({
-          type: 'POSITION_CLOSED',
-          environment: env,
-          positions: closedPositions,
-          timestamp: new Date().toISOString(),
+      if (capitalAdapter.hasActiveSession(env)) {
+        const { closedPositions, changed } = await riskOms.reconcileBrokerState(env, {
+          fullSubAccountSweep: fullSubSweep,
         });
+        const supervisionEvents = await positionSupervision
+          .runSupervisionSweep(env, false)
+          .catch(() => []);
+        if (closedPositions.length > 0) {
+          broadcast({
+            type: 'POSITION_CLOSED',
+            environment: env,
+            positions: closedPositions,
+            timestamp: new Date().toISOString(),
+          });
+        }
+        if (changed || closedPositions.length > 0 || supervisionEvents.length > 0) {
+          broadcast({ type: 'SNAPSHOT_UPDATED' });
+        }
       }
-      if (changed || closedPositions.length > 0 || supervisionEvents.length > 0) {
-        broadcast({ type: 'SNAPSHOT_UPDATED' });
+
+      if (fullSubSweep && capitalAdapter.hasActiveSession(otherEnv)) {
+        const secRes = await riskOms
+          .reconcileBrokerState(otherEnv, { fullSubAccountSweep: true })
+          .catch(() => ({ closedPositions: [], changed: false }));
+        if (secRes.changed || secRes.closedPositions.length > 0) {
+          broadcast({ type: 'SNAPSHOT_UPDATED' });
+        }
       }
+
+      if (!capitalAdapter.hasActiveSession(env)) return;
 
       // Refresh watchlist, strategy, and open-position quotes every ~10s when missing or >12s old
       const nowMs = Date.now();
@@ -2942,17 +3051,36 @@ async function startServer() {
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`ATHEER Trading Pro workstation server listening on http://0.0.0.0:${PORT}`);
 
-    // Auto-hydrate any stored or environment-provided Capital.com sessions on boot
+    // Synchronize transient session flags on boot and auto-hydrate any vaulted credentials
     for (const env of ['DEMO', 'LIVE'] as const) {
+      const vault = store.state.vaultStatus[env];
+      const acc = store.state.accounts.find((a) => a.environment === env);
+      vault.sessionActive = false;
+      if (acc) {
+        acc.connected = false;
+        if (env === 'LIVE') acc.liveArmed = false;
+      }
       if (store.loadCredentials(env)) {
         hydrateCapitalSession(env).catch((err) => {
-          const vault = store.state.vaultStatus[env];
           vault.sessionActive = false;
           vault.lastError = err instanceof Error ? err.message : 'Boot authentication failed';
+          vault.capabilities = {
+            readAccount: 'DISABLED',
+            readMarketData: 'DISABLED',
+            createOrder: 'NOT_TESTED',
+            amendCancel: 'NOT_TESTED',
+            readDealsPositions: 'NOT_TESTED',
+          };
+          if (acc) {
+            acc.connected = false;
+            if (env === 'LIVE') acc.liveArmed = false;
+          }
           store.save();
+          broadcast({ type: 'SNAPSHOT_UPDATED' });
         });
       }
     }
+    store.save();
   });
 }
 

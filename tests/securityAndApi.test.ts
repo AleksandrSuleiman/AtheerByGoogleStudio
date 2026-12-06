@@ -1,7 +1,9 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type { NextFunction, Request, Response } from 'express';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { CapitalComAdapter } from '../server/capitalAdapter.ts';
 import {
   createRateLimiter,
   hashPasscode,
@@ -135,5 +137,82 @@ describe('Security Controls, Persistent Sessions, Rate Limiting & Validation', (
 
     const gitignore = fs.readFileSync(path.resolve(process.cwd(), '.gitignore'), 'utf8');
     expect(gitignore).toContain('.data/');
+  });
+
+  it('supports Capital.com RSA /session/encryptionKey fallback and diagnoses invalid key vs custom password', async () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const spkiDerBase64 = publicKey
+      .export({ type: 'spki', format: 'der' })
+      .toString('base64');
+
+    const adapter = new CapitalComAdapter();
+    const origFetch = globalThis.fetch;
+
+    try {
+      // Case 1: Plaintext POST /session returns 401, GET /session/encryptionKey + RSA retry succeeds
+      let callCount = 0;
+      globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        callCount++;
+        const url = String(input);
+        if (url.endsWith('/session') && callCount === 1) {
+          return new Response(JSON.stringify({ errorCode: 'error.invalid.details' }), { status: 401 });
+        }
+        if (url.endsWith('/session/encryptionKey')) {
+          return new Response(
+            JSON.stringify({ encryptionKey: spkiDerBase64, timeStamp: 1700000000000 }),
+            { status: 200 }
+          );
+        }
+        if (url.endsWith('/session')) {
+          const parsedBody = JSON.parse(String(init?.body ?? '{}')) as {
+            encryptedPassword?: boolean;
+            password?: string;
+          };
+          expect(parsedBody.encryptedPassword).toBe(true);
+          const decrypted = crypto
+            .privateDecrypt(
+              { key: privateKey, padding: crypto.constants.RSA_PKCS1_PADDING },
+              Buffer.from(parsedBody.password ?? '', 'base64')
+            )
+            .toString('utf8');
+          expect(decrypted).toBe('my-custom-pw|1700000000000');
+
+          return new Response(
+            JSON.stringify({ currentAccountId: 'live-1', accounts: [{ accountId: 'live-1', currency: 'USD' }] }),
+            {
+              status: 200,
+              headers: { CST: 'cst-ok', 'X-SECURITY-TOKEN': 'sec-ok' },
+            }
+          );
+        }
+        throw new Error(`Unexpected URL ${url}`);
+      }) as typeof fetch;
+
+      const okSession = await adapter.authenticate('LIVE', {
+        apiKey: 'valid-live-key',
+        identifier: 'trader@example.com',
+        password: 'my-custom-pw',
+      });
+      expect(okSession.currentAccountId).toBe('live-1');
+
+      // Case 2: /session/encryptionKey rejects API key -> diagnostic mentions X-CAP-API-KEY & 2FA
+      globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith('/session/encryptionKey')) {
+          return new Response(JSON.stringify({ errorCode: 'error.invalid.api.key' }), { status: 401 });
+        }
+        return new Response(JSON.stringify({ errorCode: 'error.invalid.details' }), { status: 401 });
+      }) as typeof fetch;
+
+      await expect(
+        adapter.authenticate('LIVE', {
+          apiKey: 'wrong-demo-key',
+          identifier: 'trader@example.com',
+          password: 'pw',
+        })
+      ).rejects.toThrow(/rejected the X-CAP-API-KEY/i);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

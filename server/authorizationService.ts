@@ -30,9 +30,17 @@ This Agreement is an owner-to-platform control & consent record. It does not ove
 export function buildDefaultAuthorizationScope(
   accounts: BrokerAccount[] = []
 ): OwnerAuthorizationScope {
+  const accountIds = new Set<string>();
+  for (const a of accounts) {
+    if (!a.connected) continue;
+    accountIds.add(a.accountId);
+    for (const sa of a.subAccounts ?? []) {
+      accountIds.add(sa.accountId);
+    }
+  }
   return {
     enabledEnvironments: ['DEMO', 'LIVE'],
-    authorizedAccountIds: accounts.filter((a) => a.connected).map((a) => a.accountId),
+    authorizedAccountIds: Array.from(accountIds),
     allowedAssetClasses: [
       'COMMODITY',
       'CURRENCY',
@@ -60,14 +68,28 @@ export function buildDefaultAuthorizationScope(
 export function maskAccountRefs(
   accounts: BrokerAccount[]
 ): { environment: BrokerEnvironment; accountRefMasked: string }[] {
-  return accounts.map((a) => {
-    const id = a.accountId || '';
-    const masked = id.length > 6 ? `${id.slice(0, 4)}***${id.slice(-3)}` : '***';
-    return {
-      environment: a.environment,
-      accountRefMasked: `${a.accountName} (${masked})`,
-    };
-  });
+  const out: { environment: BrokerEnvironment; accountRefMasked: string }[] = [];
+  for (const a of accounts) {
+    const subs = a.subAccounts ?? [];
+    if (subs.length > 0) {
+      for (const sa of subs) {
+        const id = sa.accountId || '';
+        const masked = id.length > 6 ? `${id.slice(0, 4)}***${id.slice(-3)}` : '***';
+        out.push({
+          environment: a.environment,
+          accountRefMasked: `${sa.accountName} (${masked})${sa.accountId === a.accountId ? ' · Active' : ''}`,
+        });
+      }
+    } else {
+      const id = a.accountId || '';
+      const masked = id.length > 6 ? `${id.slice(0, 4)}***${id.slice(-3)}` : '***';
+      out.push({
+        environment: a.environment,
+        accountRefMasked: `${a.accountName} (${masked})`,
+      });
+    }
+  }
+  return out;
 }
 
 export function createInitialAuthorizationAgreement(params: {
@@ -174,9 +196,13 @@ export class AuthorizationService {
       input.accountId &&
       !s.authorizedAccountIds.includes(input.accountId)
     ) {
-      // Allow newly connected account IDs only if authorizedAccountIds is empty (wildcard) or matches
+      // Allow connected primary accounts AND any linked Capital.com sub-accounts in enabled environments
       const connectedMatch = this.store.state.accounts.some(
-        (a) => a.accountId === input.accountId && a.connected && s.enabledEnvironments.includes(a.environment)
+        (a) =>
+          a.connected &&
+          s.enabledEnvironments.includes(a.environment) &&
+          (a.accountId === input.accountId ||
+            (a.subAccounts ?? []).some((sa) => sa.accountId === input.accountId))
       );
       if (!connectedMatch) {
         reasons.push(`Account ${input.accountId} is outside authorizedAccountIds scope`);

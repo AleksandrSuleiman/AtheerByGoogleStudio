@@ -11,6 +11,11 @@ export function OverviewView() {
 
   const env = snapshot.activeEnvironment;
   const account = snapshot.accounts.find((a) => a.environment === env) ?? snapshot.accounts[0];
+  const subAccounts = account?.subAccounts ?? [];
+  const totalEnvEquity =
+    subAccounts.length > 0
+      ? subAccounts.reduce((sum, sa) => sum + (sa.equity ?? sa.balance + sa.profitLoss), 0)
+      : account?.equity ?? 0;
   const openPositions = snapshot.positions.filter(
     (p) => p.environment === env && p.status === 'OPEN'
   );
@@ -33,10 +38,33 @@ export function OverviewView() {
         <div>
           <h1 className="font-display text-xl font-bold">Overview Dashboard</h1>
           <p className="text-xs text-[var(--text-secondary)]">
-            {env} Environment · {account?.accountName} · Mode {snapshot.activeMode}
+            {env} Environment · {account?.accountName}
+            {subAccounts.length > 1
+              ? ` (${subAccounts.length} synchronized sub-accounts · Total $${totalEnvEquity.toFixed(2)})`
+              : ''}{' '}
+            · Mode {snapshot.activeMode}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {subAccounts.length > 1 && snapshot.vaultStatus[env]?.sessionActive && (
+            <select
+              value={account?.accountId ?? ''}
+              onChange={(e) => {
+                const chosen = subAccounts.find((s) => s.accountId === e.target.value);
+                void runAction(
+                  () => api.switchSubAccount(env, e.target.value),
+                  `Switched ${env} to ${chosen?.accountName ?? e.target.value}`
+                );
+              }}
+              className="px-3 py-2 text-xs font-mono rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+            >
+              {subAccounts.map((sa) => (
+                <option key={sa.accountId} value={sa.accountId}>
+                  {sa.accountName} (${(sa.equity ?? sa.balance).toFixed(2)})
+                </option>
+              ))}
+            </select>
+          )}
           <button
             type="button"
             onClick={() => setScreen('trading_workspace')}
@@ -213,6 +241,7 @@ export function OverviewView() {
                 <thead>
                   <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] text-left">
                     <th className="py-2 font-medium">Instrument</th>
+                    <th className="py-2 font-medium">Account</th>
                     <th className="py-2 font-medium">Side</th>
                     <th className="py-2 font-medium text-right">Size</th>
                     <th className="py-2 font-medium text-right">Entry</th>
@@ -221,9 +250,18 @@ export function OverviewView() {
                   </tr>
                 </thead>
                 <tbody>
-                  {openPositions.map((pos) => (
+                  {openPositions.map((pos) => {
+                    const posSubName =
+                      pos.accountName ??
+                      subAccounts.find((s) => s.accountId === pos.accountId)?.accountName ??
+                      account?.accountName ??
+                      pos.accountId;
+                    return (
                     <tr key={pos.positionId} className="border-b border-[var(--border-subtle)]/50">
                       <td className="py-2.5 font-medium">{pos.brokerEpic}</td>
+                      <td className="py-2.5 text-[11px] font-mono text-[var(--text-secondary)]">
+                        {posSubName}
+                      </td>
                       <td
                         className={`py-2.5 font-mono font-semibold ${
                           pos.direction === 'BUY' ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
@@ -250,7 +288,8 @@ export function OverviewView() {
                         </button>
                       </td>
                     </tr>
-                  ))}
+                  );
+                  })}
                 </tbody>
               </table>
             </div>

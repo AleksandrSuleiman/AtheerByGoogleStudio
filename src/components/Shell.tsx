@@ -11,6 +11,7 @@ import {
   Unlock,
 } from 'lucide-react';
 import { useTrading } from '../context/TradingContext.tsx';
+import { api } from '../services/apiClient.ts';
 import { NAV_ITEMS, type NavItemDef } from '../types/trading.ts';
 import { Tooltip } from './Tooltip.tsx';
 
@@ -34,12 +35,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
     setAuthModalOpen,
     logoutOperator,
     setCommandPaletteOpen,
+    runAction,
     toasts,
   } = useTrading();
 
   const [collapsed, setCollapsed] = useState(false);
 
   const env = snapshot?.activeEnvironment ?? 'DEMO';
+  const activeAccount = snapshot?.accounts.find((a) => a.environment === env);
+  const subAccounts = activeAccount?.subAccounts ?? [];
   const liveArmed = Boolean(
     snapshot?.accounts.find((a) => a.environment === 'LIVE')?.liveArmed
   );
@@ -178,6 +182,34 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 <kbd className="hidden md:inline font-mono text-[10px] text-[var(--text-muted)]">Cmd+K</kbd>
               </button>
             </Tooltip>
+
+            {subAccounts.length > 0 && snapshot?.vaultStatus[env]?.sessionActive && (
+              <Tooltip
+                title="Active Capital.com Sub-Account"
+                content="Switch between your primary and linked Capital.com sub-accounts. All sub-accounts stay synchronized."
+                placement="bottom"
+              >
+                <select
+                  aria-label="Active Capital.com Sub-Account"
+                  value={activeAccount?.accountId ?? ''}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    const chosen = subAccounts.find((s) => s.accountId === nextId);
+                    void runAction(
+                      () => api.switchSubAccount(env, nextId),
+                      `Switched ${env} to ${chosen?.accountName ?? nextId}`
+                    );
+                  }}
+                  className="max-w-[200px] px-2.5 py-1.5 text-xs font-mono rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-teal)]"
+                >
+                  {subAccounts.map((sa) => (
+                    <option key={sa.accountId} value={sa.accountId}>
+                      {sa.accountName} (${(sa.equity ?? sa.balance).toFixed(2)})
+                    </option>
+                  ))}
+                </select>
+              </Tooltip>
+            )}
 
             <Tooltip
               title="Trading Environment"

@@ -118,7 +118,7 @@ export function StrategiesView() {
               LIVE Environment Disarmed — Owner Activation Required
             </div>
             <div className="text-[var(--text-secondary)] mt-0.5">
-              All Capital.com CFD strategies are armed for LIVE, and LIVE automated trading policy is enabled. Complete owner confirmation ("ARM LIVE EXECUTION") in Demo / Live Selector to route live orders.
+              All Capital.com CFD strategies are armed for LIVE, and LIVE automated trading policy is enabled. Activate LIVE in Demo / Live Selector to route live orders.
             </div>
           </div>
           <button

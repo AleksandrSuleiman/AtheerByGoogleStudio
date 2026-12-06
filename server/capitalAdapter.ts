@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'async_hooks';
+import crypto from 'crypto';
 import WebSocket from 'ws';
 import type {
   AssetClass,
@@ -415,6 +417,8 @@ export class CapitalComAdapter {
   private wsManualClose: Partial<Record<BrokerEnvironment, boolean>> = {};
   private wsReconnectAttempt: Partial<Record<BrokerEnvironment, number>> = {};
   private subscribedEpics: Partial<Record<BrokerEnvironment, string[]>> = {};
+  private accountLocks: Partial<Record<BrokerEnvironment, Promise<void>>> = {};
+  private heldLocksAls = new AsyncLocalStorage<Set<BrokerEnvironment>>();
   private onQuoteHandlers: Partial<
     Record<
       BrokerEnvironment,
@@ -483,23 +487,97 @@ export class CapitalComAdapter {
     latencyMs: number;
   }> {
     const baseUrl = this.getApiHost(environment);
+    const cleanApiKey = creds.apiKey.trim();
+    const cleanIdentifier = creds.identifier.trim();
     const start = Date.now();
-    const res = await fetch(`${baseUrl}/session`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-CAP-API-KEY': creds.apiKey,
-      },
-      body: JSON.stringify({
-        identifier: creds.identifier,
-        password: creds.password,
-        encryptedPassword: false,
-      }),
-    });
+
+    const postSession = async (passwordPayload: string, encryptedPassword: boolean) =>
+      fetch(`${baseUrl}/session`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(15_000),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CAP-API-KEY': cleanApiKey,
+        },
+        body: JSON.stringify({
+          identifier: cleanIdentifier,
+          password: passwordPayload,
+          encryptedPassword,
+        }),
+      });
+
+    let res = await postSession(creds.password, false);
+    let errBody = !res.ok ? await res.text().catch(() => '') : '';
+
+    // If plaintext /session fails with 401, probe /session/encryptionKey to:
+    // (1) distinguish an invalid/mismatched X-CAP-API-KEY vs identifier/password mismatch, and
+    // (2) automatically retry using Capital.com's RSA-PKCS1 encryptedPassword handshake.
+    if (res.status === 401) {
+      let encProbeOk = false;
+      let encProbeError = '';
+      try {
+        const encRes = await fetch(`${baseUrl}/session/encryptionKey`, {
+          method: 'GET',
+          signal: AbortSignal.timeout(10_000),
+          headers: {
+            'X-CAP-API-KEY': cleanApiKey,
+          },
+        });
+        if (encRes.ok) {
+          encProbeOk = true;
+          const encData = (await encRes.json().catch(() => ({}))) as {
+            encryptionKey?: string;
+            timeStamp?: number | string;
+          };
+          if (encData.encryptionKey && encData.timeStamp !== undefined) {
+            const wrapped = encData.encryptionKey.match(/.{1,64}/g)?.join('\n') ?? encData.encryptionKey;
+            const pemPublicKey = `-----BEGIN PUBLIC KEY-----\n${wrapped}\n-----END PUBLIC KEY-----`;
+            const encryptedPayload = crypto
+              .publicEncrypt(
+                {
+                  key: pemPublicKey,
+                  padding: crypto.constants.RSA_PKCS1_PADDING,
+                },
+                Buffer.from(`${creds.password}|${encData.timeStamp}`, 'utf8')
+              )
+              .toString('base64');
+
+            // Respect Capital.com 1 req/s rate limit on POST /session
+            await new Promise((resolve) => setTimeout(resolve, 1050));
+            const encRetryRes = await postSession(encryptedPayload, true);
+            if (encRetryRes.ok) {
+              res = encRetryRes;
+              errBody = '';
+            } else {
+              errBody = (await encRetryRes.text().catch(() => '')) || errBody;
+              res = encRetryRes;
+            }
+          }
+        } else {
+          encProbeError = await encRes.text().catch(() => '');
+        }
+      } catch {
+        // Keep original Capital.com auth error if diagnostic probe fails
+      }
+
+      if (!res.ok) {
+        const rawMsg = `Capital.com ${environment} auth failed (${res.status}): ${errBody.slice(0, 180)}`;
+        if (encProbeOk) {
+          throw new Error(
+            `${rawMsg} — Your X-CAP-API-KEY is valid for ${environment}, so verify your Capital.com login email (identifier) and your API Key Custom Password (set under Settings -> API integrations, not your main account login password).`
+          );
+        }
+        if (encProbeError) {
+          throw new Error(
+            `${rawMsg} — Capital.com ${environment} rejected the X-CAP-API-KEY (${encProbeError.slice(0, 120)}). Ensure this API key was created in ${environment} mode with 2FA enabled.`
+          );
+        }
+        throw new Error(rawMsg);
+      }
+    }
 
     const latencyMs = Date.now() - start;
     if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
       throw new Error(
         `Capital.com ${environment} auth failed (${res.status}): ${errBody.slice(0, 180)}`
       );
@@ -533,7 +611,7 @@ export class CapitalComAdapter {
     this.sessions[environment] = {
       cst,
       securityToken,
-      apiKey: creds.apiKey,
+      apiKey: cleanApiKey,
       obtainedAt: Date.now(),
       lastUsedAt: Date.now(),
       currentAccountId: body.currentAccountId ?? null,
@@ -609,7 +687,38 @@ export class CapitalComAdapter {
     }
   }
 
-  public async switchSubAccount(environment: BrokerEnvironment, accountId: string): Promise<void> {
+  private async withAccountLock<T>(
+    environment: BrokerEnvironment,
+    fn: () => Promise<T>
+  ): Promise<T> {
+    const held = this.heldLocksAls.getStore();
+    if (held?.has(environment)) {
+      return fn();
+    }
+    const prev = this.accountLocks[environment] ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const nextChain = prev.then(() => gate, () => gate);
+    this.accountLocks[environment] = nextChain;
+    await prev.catch(() => {});
+    const nextHeld = new Set(held);
+    nextHeld.add(environment);
+    try {
+      return await this.heldLocksAls.run(nextHeld, fn);
+    } finally {
+      release();
+    }
+  }
+
+  private async switchSubAccountInternal(
+    environment: BrokerEnvironment,
+    accountId: string
+  ): Promise<void> {
+    if (this.sessions[environment]?.currentAccountId === accountId) {
+      return;
+    }
     await this.request(environment, '/session', {
       method: 'PUT',
       body: JSON.stringify({ accountId }),
@@ -617,6 +726,82 @@ export class CapitalComAdapter {
     if (this.sessions[environment]) {
       this.sessions[environment]!.currentAccountId = accountId;
     }
+  }
+
+  private async withAccountContext<T>(
+    environment: BrokerEnvironment,
+    targetAccountId: string | undefined,
+    fn: () => Promise<T>
+  ): Promise<T> {
+    return this.withAccountLock(environment, async () => {
+      if (targetAccountId && this.sessions[environment]?.currentAccountId !== targetAccountId) {
+        await this.switchSubAccountInternal(environment, targetAccountId);
+      }
+      return fn();
+    });
+  }
+
+  public async switchSubAccount(environment: BrokerEnvironment, accountId: string): Promise<void> {
+    await this.withAccountLock(environment, async () => {
+      await this.switchSubAccountInternal(environment, accountId);
+    });
+  }
+
+  public async fetchAllSubAccountsActivity(
+    environment: BrokerEnvironment,
+    targetSubAccounts: BrokerSubAccount[],
+    restoreAccountId?: string | null
+  ): Promise<{
+    positionsByAccount: Map<string, Position[]>;
+    ordersByAccount: Map<string, OrderCommand[]>;
+    quotes: MarketQuote[];
+    queriedAccountIds: string[];
+  }> {
+    return this.withAccountLock(environment, async () => {
+      const positionsByAccount = new Map<string, Position[]>();
+      const ordersByAccount = new Map<string, OrderCommand[]>();
+      const allQuotes: MarketQuote[] = [];
+      const queriedAccountIds: string[] = [];
+
+      const activeRestore =
+        restoreAccountId && targetSubAccounts.some((s) => s.accountId === restoreAccountId)
+          ? restoreAccountId
+          : this.sessions[environment]?.currentAccountId ??
+            targetSubAccounts.find((s) => s.preferred)?.accountId ??
+            targetSubAccounts[0]?.accountId ??
+            null;
+
+      for (const sub of targetSubAccounts) {
+        if (this.sessions[environment]?.currentAccountId !== sub.accountId) {
+          await this.switchSubAccountInternal(environment, sub.accountId);
+        }
+        const [posRes, woRes] = await Promise.all([
+          this.fetchPositions(environment, sub.accountId),
+          this.fetchWorkingOrders(environment, sub.accountId),
+        ]);
+        queriedAccountIds.push(sub.accountId);
+        positionsByAccount.set(
+          sub.accountId,
+          posRes.positions.map((p) => ({ ...p, accountName: sub.accountName }))
+        );
+        ordersByAccount.set(
+          sub.accountId,
+          woRes.orders.map((o) => ({ ...o, accountName: sub.accountName }))
+        );
+        allQuotes.push(...posRes.quotes, ...woRes.quotes);
+      }
+
+      if (activeRestore && this.sessions[environment]?.currentAccountId !== activeRestore) {
+        await this.switchSubAccountInternal(environment, activeRestore);
+      }
+
+      return {
+        positionsByAccount,
+        ordersByAccount,
+        quotes: allQuotes,
+        queriedAccountIds,
+      };
+    });
   }
 
   public async fetchAccounts(environment: BrokerEnvironment): Promise<BrokerSubAccount[]> {
@@ -1381,17 +1566,46 @@ export class CapitalComAdapter {
 
   public async submitOrder(
     environment: BrokerEnvironment,
-    order: CapitalOrderSubmission
+    order: CapitalOrderSubmission,
+    targetAccountId?: string
   ): Promise<{ dealReference: string }> {
     // Ensure fresh session before order submission, and NEVER auto-retry order POSTs on failure
     if (!this.hasActiveSession(environment) && this.reauthHandler) {
       await this.reauthHandler(environment);
     }
-    if (order.orderType === 'MARKET') {
+    return this.withAccountContext(environment, targetAccountId, async () => {
+      if (order.orderType === 'MARKET') {
+        const payload: Record<string, unknown> = {
+          epic: order.epic,
+          direction: order.direction,
+          size: this.sanitizeNumeric(order.size),
+        };
+        if (typeof order.stopLevel === 'number' && Number.isFinite(order.stopLevel)) {
+          payload.stopLevel = this.sanitizeNumeric(order.stopLevel);
+        }
+        if (typeof order.profitLevel === 'number' && Number.isFinite(order.profitLevel)) {
+          payload.profitLevel = this.sanitizeNumeric(order.profitLevel);
+        }
+        return this.request<{ dealReference: string }>(
+          environment,
+          '/positions',
+          {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          },
+          false
+        );
+      }
+
       const payload: Record<string, unknown> = {
         epic: order.epic,
         direction: order.direction,
         size: this.sanitizeNumeric(order.size),
+        type: order.orderType,
+        level:
+          typeof order.level === 'number' && Number.isFinite(order.level)
+            ? this.sanitizeNumeric(order.level)
+            : order.level,
       };
       if (typeof order.stopLevel === 'number' && Number.isFinite(order.stopLevel)) {
         payload.stopLevel = this.sanitizeNumeric(order.stopLevel);
@@ -1401,40 +1615,14 @@ export class CapitalComAdapter {
       }
       return this.request<{ dealReference: string }>(
         environment,
-        '/positions',
+        '/workingorders',
         {
           method: 'POST',
           body: JSON.stringify(payload),
         },
         false
       );
-    }
-
-    const payload: Record<string, unknown> = {
-      epic: order.epic,
-      direction: order.direction,
-      size: this.sanitizeNumeric(order.size),
-      type: order.orderType,
-      level:
-        typeof order.level === 'number' && Number.isFinite(order.level)
-          ? this.sanitizeNumeric(order.level)
-          : order.level,
-    };
-    if (typeof order.stopLevel === 'number' && Number.isFinite(order.stopLevel)) {
-      payload.stopLevel = this.sanitizeNumeric(order.stopLevel);
-    }
-    if (typeof order.profitLevel === 'number' && Number.isFinite(order.profitLevel)) {
-      payload.profitLevel = this.sanitizeNumeric(order.profitLevel);
-    }
-    return this.request<{ dealReference: string }>(
-      environment,
-      '/workingorders',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      },
-      false
-    );
+    });
   }
 
   public async getConfirmation(
@@ -1481,12 +1669,15 @@ export class CapitalComAdapter {
 
   public async closePosition(
     environment: BrokerEnvironment,
-    dealId: string
+    dealId: string,
+    targetAccountId?: string
   ): Promise<{ dealReference?: string }> {
-    return this.request<{ dealReference?: string }>(
-      environment,
-      `/positions/${encodeURIComponent(dealId)}`,
-      { method: 'DELETE' }
+    return this.withAccountContext(environment, targetAccountId, () =>
+      this.request<{ dealReference?: string }>(
+        environment,
+        `/positions/${encodeURIComponent(dealId)}`,
+        { method: 'DELETE' }
+      )
     );
   }
 
@@ -1494,7 +1685,8 @@ export class CapitalComAdapter {
     environment: BrokerEnvironment,
     dealId: string,
     stopLevel: number | null,
-    profitLevel: number | null
+    profitLevel: number | null,
+    targetAccountId?: string
   ): Promise<{ dealReference?: string }> {
     const body: Record<string, unknown> = {};
     if (typeof stopLevel === 'number' && Number.isFinite(stopLevel)) {
@@ -1503,24 +1695,29 @@ export class CapitalComAdapter {
     if (typeof profitLevel === 'number' && Number.isFinite(profitLevel)) {
       body.profitLevel = this.sanitizeNumeric(profitLevel);
     }
-    return this.request<{ dealReference?: string }>(
-      environment,
-      `/positions/${encodeURIComponent(dealId)}`,
-      {
-        method: 'PUT',
-        body: JSON.stringify(body),
-      }
+    return this.withAccountContext(environment, targetAccountId, () =>
+      this.request<{ dealReference?: string }>(
+        environment,
+        `/positions/${encodeURIComponent(dealId)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify(body),
+        }
+      )
     );
   }
 
   public async cancelWorkingOrder(
     environment: BrokerEnvironment,
-    dealId: string
+    dealId: string,
+    targetAccountId?: string
   ): Promise<{ dealReference?: string }> {
-    return this.request<{ dealReference?: string }>(
-      environment,
-      `/workingorders/${encodeURIComponent(dealId)}`,
-      { method: 'DELETE' }
+    return this.withAccountContext(environment, targetAccountId, () =>
+      this.request<{ dealReference?: string }>(
+        environment,
+        `/workingorders/${encodeURIComponent(dealId)}`,
+        { method: 'DELETE' }
+      )
     );
   }
 
@@ -1550,7 +1747,6 @@ export class CapitalComAdapter {
     this.wsConnections[environment] = ws;
 
     ws.on('open', () => {
-      this.wsReconnectAttempt[environment] = 0;
       const liveSession = this.sessions[environment];
       if (!liveSession) {
         ws.close();
@@ -1600,6 +1796,7 @@ export class CapitalComAdapter {
           };
         };
         if (msg.destination === 'quote' && msg.payload?.epic) {
+          this.wsReconnectAttempt[environment] = 0;
           const bid = msg.payload.bid;
           const ask = msg.payload.ofr;
           if (typeof bid === 'number' && typeof ask === 'number') {
@@ -1614,13 +1811,15 @@ export class CapitalComAdapter {
                 : new Date().toISOString(),
             });
           }
+        } else if (msg.destination && msg.destination !== 'ping') {
+          this.wsReconnectAttempt[environment] = 0;
         }
       } catch {
         // Ignore malformed frame
       }
     });
 
-    ws.on('close', () => {
+    ws.on('close', (code) => {
       const pingTimer = this.wsPingTimers[environment];
       if (pingTimer) {
         clearInterval(pingTimer);
@@ -1637,7 +1836,7 @@ export class CapitalComAdapter {
       this.streamEventHandler?.(
         environment,
         'WARNING',
-        `Capital.com ${environment} WebSocket closed; scheduling reconnect in ${Math.round(delayMs / 1000)}s`
+        `Capital.com ${environment} WebSocket closed (${code}); scheduling reconnect in ${Math.round(delayMs / 1000)}s`
       );
       if (this.wsReconnectTimers[environment]) {
         clearTimeout(this.wsReconnectTimers[environment]);

@@ -26,7 +26,7 @@ export const vaultCredentialsSchema = z.object({
   label: z.string().max(80).optional(),
   apiKey: z.string().trim().min(4, 'API key is required').max(256),
   identifier: z.string().trim().min(2, 'Identifier is required').max(128),
-  password: z.string().trim().min(4, 'Password is required').max(256),
+  password: z.string().min(4, 'Password is required').max(256),
 });
 
 export const environmentSwitchSchema = z.object({

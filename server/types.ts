@@ -195,6 +195,11 @@ export interface BrokerSubAccount {
   profitLoss: number;
   available: number;
   preferred?: boolean;
+  equity?: number;
+  usedMargin?: number;
+  openPositionCount?: number;
+  workingOrderCount?: number;
+  lastReconciledAt?: string;
 }
 
 export interface BrokerAccount {
@@ -409,6 +414,7 @@ export interface OrderCommand {
   dealId: string | null;
   environment: BrokerEnvironment;
   accountId: string;
+  accountName?: string;
   instrumentId: string;
   brokerEpic: string;
   specVersion: string;
@@ -446,6 +452,7 @@ export interface Position {
   dealId: string;
   environment: BrokerEnvironment;
   accountId: string;
+  accountName?: string;
   instrumentId: string;
   brokerEpic: string;
   direction: OrderDirection;

@@ -38,6 +38,35 @@ export function OrderEntryView() {
 
   const env = snapshot?.activeEnvironment ?? 'DEMO';
   const account = snapshot?.accounts.find((a) => a.environment === env);
+  const subAccounts = account?.subAccounts ?? [];
+  const [targetAccountId, setTargetAccountId] = useState<string>(account?.accountId ?? '');
+
+  useEffect(() => {
+    if (!account) return;
+    const stillValid = subAccounts.some((s) => s.accountId === targetAccountId);
+    if (!targetAccountId || !stillValid) {
+      setTargetAccountId(account.accountId);
+    }
+  }, [env, account?.accountId, subAccounts, targetAccountId, account]);
+
+  const effectiveAccount = useMemo(() => {
+    if (!account) return undefined;
+    const sub = subAccounts.find((s) => s.accountId === targetAccountId);
+    if (!sub || sub.accountId === account.accountId) return account;
+    const equity = sub.equity ?? Number((sub.balance + sub.profitLoss).toFixed(2));
+    return {
+      ...account,
+      accountId: sub.accountId,
+      accountName: sub.accountName,
+      currency: sub.currency,
+      balance: sub.balance,
+      equity,
+      availableMargin: sub.available,
+      usedMargin: sub.usedMargin ?? Math.max(0, Number((equity - sub.available).toFixed(2))),
+      unrealizedPnl: sub.profitLoss,
+    };
+  }, [account, subAccounts, targetAccountId]);
+
   const inst = snapshot?.instruments.find((i) => i.brokerEpic === selectedEpic);
   const quote = snapshot?.quotes[selectedEpic];
   const sessionActive = Boolean(snapshot?.vaultStatus[env]?.sessionActive);
@@ -86,7 +115,7 @@ export function OrderEntryView() {
   }, [selectedEpic, direction, quote]);
 
   const preview = useMemo(() => {
-    if (!inst || !account || !snapshot) return null;
+    if (!inst || !effectiveAccount || !snapshot) return null;
     return computeOrderPreview({
       inst,
       quote,
@@ -95,12 +124,12 @@ export function OrderEntryView() {
       limitPrice: limitPrice ? Number(limitPrice) : undefined,
       stopLoss: stopLoss ? Number(stopLoss) : undefined,
       size: Number(size),
-      accountCurrency: account.currency,
-      equity: account.equity,
+      accountCurrency: effectiveAccount.currency,
+      equity: effectiveAccount.equity,
       leverageCfg: snapshot.leverageMargin,
       quotes: snapshot.quotes,
     });
-  }, [inst, account, snapshot, quote, direction, orderType, limitPrice, stopLoss, size]);
+  }, [inst, effectiveAccount, snapshot, quote, direction, orderType, limitPrice, stopLoss, size]);
 
   // Align order size safely to the selected instrument's dealing bounds when switching instruments
   useEffect(() => {
@@ -115,7 +144,7 @@ export function OrderEntryView() {
       !Number.isFinite(current) ||
       current < minSz ||
       current > inst.spec.maxDealSize ||
-      (quote && estMargin > Math.max(50, (account?.equity ?? 1000) * 0.5))
+      (quote && estMargin > Math.max(50, (effectiveAccount?.equity ?? 1000) * 0.5))
     ) {
       setSize(String(safeDefault));
       setSizingMode('UNITS');
@@ -140,7 +169,7 @@ export function OrderEntryView() {
     }
   };
 
-  if (!snapshot || !account) return null;
+  if (!snapshot || !account || !effectiveAccount) return null;
 
   if (!inst) {
     return (
@@ -184,7 +213,7 @@ export function OrderEntryView() {
     try {
       const res = await api.evaluateRisk({
         environment: env,
-        accountId: account.accountId,
+        accountId: effectiveAccount.accountId,
         instrumentId: inst.instrumentId,
         origin: 'MANUAL',
         direction,
@@ -235,16 +264,35 @@ export function OrderEntryView() {
             Every manual order passes Central Risk Authority validation before OMS broker submission.
           </p>
         </div>
-        <div
-          className={`px-3 py-1.5 rounded-md border text-xs font-mono font-semibold ${
-            env === 'LIVE'
-              ? account.liveArmed
-                ? 'border-[var(--live-crimson)] text-[var(--live-crimson)] bg-[var(--live-crimson)]/10'
-                : 'border-[var(--warning)] text-[var(--warning)] bg-[var(--warning)]/10'
-              : 'border-[var(--demo-blue)] text-[var(--demo-blue)] bg-[var(--demo-blue)]/10'
-          }`}
-        >
-          {env} · {account.accountName} · Equity ${account.equity.toFixed(2)}
+        <div className="flex flex-wrap items-center gap-2">
+          {subAccounts.length > 1 && (
+            <select
+              aria-label="Order Target Sub-Account"
+              value={effectiveAccount.accountId}
+              onChange={(e) => {
+                setTargetAccountId(e.target.value);
+                setPreflight(null);
+              }}
+              className="px-3 py-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-mono"
+            >
+              {subAccounts.map((sa) => (
+                <option key={sa.accountId} value={sa.accountId}>
+                  Route to: {sa.accountName} (${(sa.equity ?? sa.balance).toFixed(2)} {sa.currency})
+                </option>
+              ))}
+            </select>
+          )}
+          <div
+            className={`px-3 py-1.5 rounded-md border text-xs font-mono font-semibold ${
+              env === 'LIVE'
+                ? account.liveArmed
+                  ? 'border-[var(--live-crimson)] text-[var(--live-crimson)] bg-[var(--live-crimson)]/10'
+                  : 'border-[var(--warning)] text-[var(--warning)] bg-[var(--warning)]/10'
+                : 'border-[var(--demo-blue)] text-[var(--demo-blue)] bg-[var(--demo-blue)]/10'
+            }`}
+          >
+            {env} · {effectiveAccount.accountName} · Equity ${effectiveAccount.equity.toFixed(2)}
+          </div>
         </div>
       </div>
 
@@ -712,8 +760,22 @@ export function OrderEntryView() {
 
 export function OrdersExecutionView() {
   const { snapshot, runAction, setScreen } = useTrading();
+  const [subFilter, setSubFilter] = useState<string>('ALL');
   if (!snapshot) return null;
 
+  const env = snapshot.activeEnvironment;
+  const activeAcc = snapshot.accounts.find((a) => a.environment === env);
+  const subAccounts = activeAcc?.subAccounts ?? [];
+  const subNameMap = new Map(
+    snapshot.accounts.flatMap((a) => [
+      [a.accountId, a.accountName] as const,
+      ...(a.subAccounts ?? []).map((sa) => [sa.accountId, sa.accountName] as const),
+    ])
+  );
+  const visibleOrders =
+    subFilter === 'ALL'
+      ? snapshot.orders
+      : snapshot.orders.filter((o) => o.accountId === subFilter);
   const hasUnknown = snapshot.orders.some((o) => o.state === 'UNKNOWN');
 
   return (
@@ -722,13 +784,27 @@ export function OrdersExecutionView() {
         <div>
           <h1 className="font-display text-xl font-bold">Orders & Execution Lifecycle</h1>
           <p className="text-xs text-[var(--text-secondary)]">
-            Broker-confirmed OMS states. Orders entering UNKNOWN on timeout suppress blind retry until reconciled.
+            Broker-confirmed OMS states across primary and all linked Capital.com sub-accounts.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {subAccounts.length > 1 && (
+            <select
+              value={subFilter}
+              onChange={(e) => setSubFilter(e.target.value)}
+              className="px-2.5 py-1.5 text-xs font-mono rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+            >
+              <option value="ALL">All Sub-Accounts ({snapshot.orders.length})</option>
+              {subAccounts.map((sa) => (
+                <option key={sa.accountId} value={sa.accountId}>
+                  {sa.accountName}
+                </option>
+              ))}
+            </select>
+          )}
           <Tooltip
             title="Sync Broker & Reconcile"
-            content="Queries Capital.com live accounts, open positions, working orders, and deal confirmations to resolve any UNKNOWN commands."
+            content="Queries Capital.com primary and all sub-accounts, open positions, working orders, and deal confirmations."
           >
             <button
               type="button"
@@ -775,7 +851,7 @@ export function OrdersExecutionView() {
             <thead>
               <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-left">
                 <th className="py-2.5 px-3 font-medium">Command / Time</th>
-                <th className="py-2.5 px-3 font-medium">Env</th>
+                <th className="py-2.5 px-3 font-medium">Env / Account</th>
                 <th className="py-2.5 px-3 font-medium">Instrument</th>
                 <th className="py-2.5 px-3 font-medium">Side / Type</th>
                 <th className="py-2.5 px-3 font-medium text-right">Size</th>
@@ -786,14 +862,14 @@ export function OrdersExecutionView() {
               </tr>
             </thead>
             <tbody>
-              {snapshot.orders.length === 0 ? (
+              {visibleOrders.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-10 text-center text-[var(--text-muted)]">
                     No Capital.com order commands recorded yet.
                   </td>
                 </tr>
               ) : (
-                snapshot.orders.map((ord) => (
+                visibleOrders.map((ord) => (
                   <tr key={ord.commandId} className="border-b border-[var(--border-subtle)]/50">
                     <td className="py-2.5 px-3">
                       <div className="font-mono font-semibold">{ord.commandId}</div>
@@ -801,7 +877,12 @@ export function OrdersExecutionView() {
                         {new Date(ord.createdAt).toLocaleTimeString()} · {ord.origin}
                       </div>
                     </td>
-                    <td className="py-2.5 px-3 font-mono text-[11px]">{ord.environment}</td>
+                    <td className="py-2.5 px-3 font-mono text-[11px]">
+                      <div>{ord.environment}</div>
+                      <div className="text-[10px] text-[var(--text-muted)]">
+                        {ord.accountName ?? subNameMap.get(ord.accountId) ?? ord.accountId}
+                      </div>
+                    </td>
                     <td className="py-2.5 px-3 font-semibold">{ord.brokerEpic}</td>
                     <td className="py-2.5 px-3 font-mono">
                       <span
@@ -879,12 +960,20 @@ export function PositionsView() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editSl, setEditSl] = useState('');
   const [editTp, setEditTp] = useState('');
+  const [subFilter, setSubFilter] = useState<string>('ALL');
 
   if (!snapshot) return null;
 
   const env = snapshot.activeEnvironment;
-  const open = snapshot.positions.filter((p) => p.environment === env && p.status === 'OPEN');
-  const closed = snapshot.positions.filter((p) => p.environment === env && p.status === 'CLOSED');
+  const activeAcc = snapshot.accounts.find((a) => a.environment === env);
+  const subAccounts = activeAcc?.subAccounts ?? [];
+  const subNameMap = new Map(subAccounts.map((sa) => [sa.accountId, sa.accountName]));
+
+  const allOpen = snapshot.positions.filter((p) => p.environment === env && p.status === 'OPEN');
+  const allClosed = snapshot.positions.filter((p) => p.environment === env && p.status === 'CLOSED');
+  const open = subFilter === 'ALL' ? allOpen : allOpen.filter((p) => p.accountId === subFilter);
+  const closed =
+    subFilter === 'ALL' ? allClosed : allClosed.filter((p) => p.accountId === subFilter);
   const totalUnrealized = open.reduce((acc, p) => acc + p.unrealizedPnl, 0);
 
   return (
@@ -893,14 +982,43 @@ export function PositionsView() {
         <div>
           <h1 className="font-display text-xl font-bold">Positions Management ({env})</h1>
           <p className="text-xs text-[var(--text-secondary)]">
-            Broker-confirmed open positions, stop-loss / take-profit amendments, and realized closures.
+            Broker-confirmed open positions across primary and all linked sub-accounts, SL/TP amendments, and closures.
           </p>
         </div>
-        <div className="font-mono text-sm font-semibold tabular-nums">
-          Open P&L:{' '}
-          <span className={totalUnrealized >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'}>
-            {totalUnrealized >= 0 ? '+' : ''}${totalUnrealized.toFixed(2)}
-          </span>
+        <div className="flex flex-wrap items-center gap-3">
+          {subAccounts.length > 1 && (
+            <select
+              value={subFilter}
+              onChange={(e) => setSubFilter(e.target.value)}
+              className="px-2.5 py-1.5 text-xs font-mono rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+            >
+              <option value="ALL">All Sub-Accounts ({allOpen.length} open)</option>
+              {subAccounts.map((sa) => (
+                <option key={sa.accountId} value={sa.accountId}>
+                  {sa.accountName} ({allOpen.filter((p) => p.accountId === sa.accountId).length})
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              runAction(
+                () => api.reconcileBrokerNow(),
+                `Synchronized all ${env} sub-accounts`
+              )
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent-teal)]"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Sync All Sub-Accounts
+          </button>
+          <div className="font-mono text-sm font-semibold tabular-nums">
+            Open P&L:{' '}
+            <span className={totalUnrealized >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'}>
+              {totalUnrealized >= 0 ? '+' : ''}${totalUnrealized.toFixed(2)}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -916,6 +1034,7 @@ export function PositionsView() {
               <thead>
                 <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-left">
                   <th className="py-2.5 px-3 font-medium">Deal ID</th>
+                  <th className="py-2.5 px-3 font-medium">Account</th>
                   <th className="py-2.5 px-3 font-medium">Instrument</th>
                   <th className="py-2.5 px-3 font-medium">Side</th>
                   <th className="py-2.5 px-3 font-medium text-right">Size</th>
@@ -933,9 +1052,13 @@ export function PositionsView() {
                   const isEdit = editingId === p.positionId;
                   const posInst = snapshot.instruments.find((i) => i.brokerEpic === p.brokerEpic);
                   const posLev = p.leverageUsed ?? posInst?.spec.leverageMax ?? 200;
+                  const acctLabel = p.accountName ?? subNameMap.get(p.accountId) ?? activeAcc?.accountName ?? p.accountId;
                   return (
                     <tr key={p.positionId} className="border-b border-[var(--border-subtle)]/50">
                       <td className="py-2.5 px-3 font-mono text-[11px]">{p.dealId}</td>
+                      <td className="py-2.5 px-3 font-mono text-[11px] text-[var(--text-secondary)]">
+                        {acctLabel}
+                      </td>
                       <td className="py-2.5 px-3 font-semibold">{p.brokerEpic}</td>
                       <td
                         className={`py-2.5 px-3 font-mono font-semibold ${
@@ -1048,6 +1171,7 @@ export function PositionsView() {
               <thead>
                 <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] text-left">
                   <th className="py-2 px-3 font-medium">Instrument</th>
+                  <th className="py-2 px-3 font-medium">Account</th>
                   <th className="py-2 px-3 font-medium">Side</th>
                   <th className="py-2 px-3 font-medium text-right">Size</th>
                   <th className="py-2 px-3 font-medium text-right">Entry</th>
@@ -1059,6 +1183,9 @@ export function PositionsView() {
                 {closed.slice(0, 15).map((p) => (
                   <tr key={p.positionId} className="border-b border-[var(--border-subtle)]/50">
                     <td className="py-2 px-3 font-semibold">{p.brokerEpic}</td>
+                    <td className="py-2 px-3 font-mono text-[11px] text-[var(--text-secondary)]">
+                      {p.accountName ?? subNameMap.get(p.accountId) ?? activeAcc?.accountName ?? p.accountId}
+                    </td>
                     <td className="py-2 px-3 font-mono">{p.direction}</td>
                     <td className="py-2 px-3 text-right font-mono tabular-nums">{p.size}</td>
                     <td className="py-2 px-3 text-right font-mono tabular-nums">{p.entryPrice}</td>
@@ -1216,6 +1343,10 @@ export function PortfolioView() {
   const activeAcc = snapshot.accounts.find((a) => a.environment === env);
   const subAccounts = activeAcc?.subAccounts ?? [];
   const alloc = snapshot.capitalAllocation;
+  const totalSubEquity =
+    subAccounts.length > 0
+      ? subAccounts.reduce((sum, sa) => sum + (sa.equity ?? sa.balance + sa.profitLoss), 0)
+      : activeAcc?.equity ?? 0;
 
   return (
     <div className="space-y-4">
@@ -1223,10 +1354,14 @@ export function PortfolioView() {
         <div>
           <h1 className="font-display text-xl font-bold">Portfolio & Capital Overview</h1>
           <p className="text-xs text-[var(--text-secondary)]">
-            Broker-confirmed account equity, margin reserve, and asset-class capital allocation.
+            Broker-confirmed equity across active and all linked Capital.com sub-accounts ({env} combined:{' '}
+            <span className="font-mono font-semibold text-[var(--text-primary)]">
+              ${totalSubEquity.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+            </span>
+            ).
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {subAccounts.length > 1 && (
             <select
               value={activeAcc?.accountId ?? ''}
@@ -1247,6 +1382,19 @@ export function PortfolioView() {
           )}
           <button
             type="button"
+            onClick={() =>
+              runAction(
+                () => api.reconcileBrokerNow(),
+                'Synchronized primary and all linked Capital.com sub-accounts'
+              )
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent-teal)]"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Sync All Sub-Accounts
+          </button>
+          <button
+            type="button"
             onClick={() => setScreen('settings_risk')}
             className="px-3.5 py-1.5 text-xs font-medium rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
           >
@@ -1257,13 +1405,17 @@ export function PortfolioView() {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4">
-          <div className="text-xs text-[var(--text-secondary)]">Balance ({env})</div>
+          <div className="text-xs text-[var(--text-secondary)]">
+            Active Balance ({activeAcc?.accountName ?? env})
+          </div>
           <div className="mt-1 font-mono text-2xl font-bold tabular-nums">
             ${(activeAcc?.balance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
           </div>
         </div>
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4">
-          <div className="text-xs text-[var(--text-secondary)]">Equity</div>
+          <div className="text-xs text-[var(--text-secondary)]">
+            Active Equity {subAccounts.length > 1 ? `· ${subAccounts.length} Linked` : ''}
+          </div>
           <div className="mt-1 font-mono text-2xl font-bold tabular-nums">
             ${(activeAcc?.equity ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
           </div>
@@ -1283,38 +1435,115 @@ export function PortfolioView() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-7 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4">
+        <div className="lg:col-span-7 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4 overflow-x-auto">
           <h2 className="font-display text-sm font-semibold pb-3 border-b border-[var(--border-subtle)]">
-            Isolated Environment Accounts
+            Synchronized Primary & Linked Sub-Accounts (Capital.com)
           </h2>
           <table className="w-full text-xs mt-2">
             <thead>
               <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] text-left">
-                <th className="py-2 font-medium">Environment</th>
-                <th className="py-2 font-medium">Account</th>
-                <th className="py-2 font-medium">Mode</th>
-                <th className="py-2 font-medium text-right">Equity</th>
-                <th className="py-2 font-medium text-right">Status</th>
+                <th className="py-2 pr-2 font-medium">Env</th>
+                <th className="py-2 px-2 font-medium">Account</th>
+                <th className="py-2 px-2 font-medium text-right">Pos / Ord</th>
+                <th className="py-2 px-2 font-medium text-right">Equity</th>
+                <th className="py-2 px-2 font-medium text-right">Available</th>
+                <th className="py-2 pl-2 font-medium text-right">Status / Action</th>
               </tr>
             </thead>
             <tbody>
-              {snapshot.accounts.map((a) => (
-                <tr key={a.accountId} className="border-b border-[var(--border-subtle)]/50">
-                  <td className="py-2.5 font-mono font-semibold">{a.environment}</td>
-                  <td className="py-2.5">{a.accountName}</td>
-                  <td className="py-2.5 font-mono text-[11px]">{a.mode}</td>
-                  <td className="py-2.5 text-right font-mono tabular-nums">${a.equity.toFixed(2)}</td>
-                  <td className="py-2.5 text-right font-mono text-[11px]">
-                    {a.environment === 'LIVE'
-                      ? a.liveArmed
-                        ? 'ARMED'
-                        : 'DISARMED'
-                      : a.connected
-                      ? 'CONNECTED'
-                      : 'OFFLINE'}
-                  </td>
-                </tr>
-              ))}
+              {snapshot.accounts.flatMap((a) => {
+                const subs =
+                  a.subAccounts && a.subAccounts.length > 0
+                    ? a.subAccounts
+                    : [
+                        {
+                          accountId: a.accountId,
+                          accountName: a.accountName,
+                          currency: a.currency,
+                          balance: a.balance,
+                          deposit: a.balance,
+                          profitLoss: a.unrealizedPnl,
+                          available: a.availableMargin,
+                          preferred: true,
+                          equity: a.equity,
+                          openPositionCount: snapshot.positions.filter(
+                            (p) => p.environment === a.environment && p.accountId === a.accountId && p.status === 'OPEN'
+                          ).length,
+                          workingOrderCount: snapshot.orders.filter(
+                            (o) =>
+                              o.environment === a.environment &&
+                              o.accountId === a.accountId &&
+                              o.orderType !== 'MARKET' &&
+                              o.state === 'CONFIRMED'
+                          ).length,
+                        },
+                      ];
+                return subs.map((sa) => {
+                  const isActiveSub = sa.accountId === a.accountId;
+                  const subEq = sa.equity ?? sa.balance + sa.profitLoss;
+                  return (
+                    <tr
+                      key={`${a.environment}-${sa.accountId}`}
+                      className={`border-b border-[var(--border-subtle)]/50 ${
+                        isActiveSub ? 'bg-[var(--accent-teal)]/5' : ''
+                      }`}
+                    >
+                      <td className="py-2.5 pr-2 font-mono font-semibold">{a.environment}</td>
+                      <td className="py-2.5 px-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold">{sa.accountName}</span>
+                          {sa.preferred && (
+                            <span className="px-1 py-0.5 rounded text-[9px] font-mono bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] text-[var(--text-muted)]">
+                              PRIMARY
+                            </span>
+                          )}
+                          {isActiveSub && (
+                            <span className="px-1 py-0.5 rounded text-[9px] font-mono bg-[var(--accent-teal)]/15 text-[var(--accent-teal)] font-semibold">
+                              ACTIVE
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] font-mono text-[var(--text-muted)]">
+                          {sa.currency} · {sa.accountId}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-[var(--text-secondary)]">
+                        {sa.openPositionCount ?? 0} / {sa.workingOrderCount ?? 0}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums font-semibold">
+                        ${subEq.toFixed(2)}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-[var(--text-secondary)]">
+                        ${sa.available.toFixed(2)}
+                      </td>
+                      <td className="py-2.5 pl-2 text-right font-mono text-[11px] whitespace-nowrap">
+                        {a.connected && !isActiveSub ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              runAction(
+                                () => api.switchSubAccount(a.environment, sa.accountId),
+                                `Switched ${a.environment} active sub-account to ${sa.accountName}`
+                              )
+                            }
+                            className="px-2 py-0.5 rounded border border-[var(--border-subtle)] hover:border-[var(--accent-teal)] text-[10px]"
+                          >
+                            Select Active
+                          </button>
+                        ) : a.environment === 'LIVE' ? (
+                          <span className={a.liveArmed ? 'text-[var(--negative)] font-semibold' : 'text-[var(--warning)]'}>
+                            {a.liveArmed ? 'ARMED' : a.connected ? 'DISARMED' : 'OFFLINE'}
+                          </span>
+                        ) : (
+                          <span className={a.connected ? 'text-[var(--positive)]' : 'text-[var(--text-muted)]'}>
+                            {a.connected ? 'CONNECTED' : 'OFFLINE'}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                });
+              })}
             </tbody>
           </table>
         </div>

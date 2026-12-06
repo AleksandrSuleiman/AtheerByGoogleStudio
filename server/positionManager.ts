@@ -176,9 +176,25 @@ export class PositionSupervisionEngine {
       const nowIso = new Date().toISOString();
       const inst = state.instruments.find((i) => i.brokerEpic === pos.brokerEpic);
       const quote = this.marketFeed.getQuote(pos.environment, pos.brokerEpic);
-      const account = state.accounts.find(
-        (a) => a.accountId === pos.accountId && a.environment === pos.environment
-      );
+      const envAccount = state.accounts.find((a) => a.environment === pos.environment);
+      const matchingSub = envAccount?.subAccounts?.find((sa) => sa.accountId === pos.accountId);
+      const account =
+        envAccount && envAccount.accountId === pos.accountId
+          ? envAccount
+          : envAccount && matchingSub
+          ? {
+              ...envAccount,
+              accountId: matchingSub.accountId,
+              accountName: matchingSub.accountName,
+              currency: matchingSub.currency,
+              balance: matchingSub.balance,
+              equity: matchingSub.equity ?? Number((matchingSub.balance + matchingSub.profitLoss).toFixed(2)),
+              availableMargin: matchingSub.available,
+              usedMargin:
+                matchingSub.usedMargin ??
+                Math.max(0, Number((matchingSub.balance + matchingSub.profitLoss - matchingSub.available).toFixed(2))),
+            }
+          : envAccount;
       const policy = state.riskPolicy[pos.environment];
 
       const markPrice =
