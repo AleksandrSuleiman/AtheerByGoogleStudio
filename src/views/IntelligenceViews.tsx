@@ -1025,6 +1025,11 @@ export function StrategyResearchView() {
                     </div>
                   ))}
                 </div>
+                {result.calibration.disclosure && (
+                  <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed pt-1">
+                    {result.calibration.disclosure}
+                  </p>
+                )}
               </div>
             )}
 

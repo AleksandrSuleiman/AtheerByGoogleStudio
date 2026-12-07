@@ -597,14 +597,82 @@ export function SystemHealthOperationsView({ mode }: { mode: 'HEALTH' | 'DIAGNOS
 
   if (mode === 'DATA_QUALITY') {
     const quotes = Object.values(snapshot.quotes);
+    const feedHealth = snapshot.marketFeedHealth;
+    const latencies = quotes
+      .map((q) => q.networkLatencyMs)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    const meanLatencyMs =
+      latencies.length > 0 ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length) : 0;
+    const maxLatencyMs = latencies.length > 0 ? Math.max(...latencies) : 0;
     return (
       <div className="space-y-4">
         <div>
           <h1 className="font-display text-xl font-bold">Market Data Quality Monitor</h1>
           <p className="text-xs text-[var(--text-secondary)]">
-            Source provenance, quote freshness age, and volume classification audit.
+            Source provenance, source vs ingestion timestamps, network latency, and tick volume classification audit.
           </p>
         </div>
+        {feedHealth && (
+          <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3">
+              <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Stream Status</div>
+              <div
+                className={`mt-1 font-mono text-xs font-semibold ${
+                  feedHealth.streamConnected ? 'text-[var(--positive)]' : 'text-[var(--warning)]'
+                }`}
+              >
+                {feedHealth.status}
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)] mt-0.5">
+                Reconnects: {feedHealth.reconnectCount}
+              </div>
+            </div>
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3">
+              <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Valid / Stale</div>
+              <div className="mt-1 font-mono text-xs font-semibold">
+                <span className="text-[var(--positive)]">{feedHealth.validQuoteCount}</span> /{' '}
+                <span className={feedHealth.staleQuoteCount > 0 ? 'text-[var(--warning)]' : 'text-[var(--text-secondary)]'}>
+                  {feedHealth.staleQuoteCount}
+                </span>
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)] mt-0.5">
+                Total: {feedHealth.validQuoteCount + feedHealth.staleQuoteCount}
+              </div>
+            </div>
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3">
+              <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Spikes / Candle Errs</div>
+              <div className="mt-1 font-mono text-xs font-semibold text-[var(--warning)]">
+                {feedHealth.abnormalMoveCount} / {feedHealth.candleValidationFailures}
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)] mt-0.5">Abnormal tick jumps</div>
+            </div>
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3">
+              <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Rejected Ticks</div>
+              <div className="mt-1 font-mono text-xs font-semibold text-[var(--negative)]">
+                {feedHealth.rejectedOutOfOrderCount + feedHealth.rejectedInvalidBidAskCount}
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)] mt-0.5">
+                OOS: {feedHealth.rejectedOutOfOrderCount} · Inv: {feedHealth.rejectedInvalidBidAskCount}
+              </div>
+            </div>
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3">
+              <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Mean Latency</div>
+              <div className="mt-1 font-mono text-xs font-semibold tabular-nums">
+                {meanLatencyMs} ms
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)] mt-0.5">Max: {maxLatencyMs} ms</div>
+            </div>
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3">
+              <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">REST Fallback</div>
+              <div className="mt-1 font-mono text-xs font-semibold tabular-nums">
+                {feedHealth.restFallbackActive ? 'ACTIVE' : 'STANDBY'}
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)] mt-0.5">
+                {feedHealth.lastRestFallbackAt ? new Date(feedHealth.lastRestFallbackAt).toLocaleTimeString() : 'None'}
+              </div>
+            </div>
+          </div>
+        )}
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg overflow-hidden">
           <table className="w-full text-xs">
             <thead>
@@ -612,14 +680,15 @@ export function SystemHealthOperationsView({ mode }: { mode: 'HEALTH' | 'DIAGNOS
                 <th className="py-2.5 px-3 font-medium">Epic</th>
                 <th className="py-2.5 px-3 font-medium">Source</th>
                 <th className="py-2.5 px-3 font-medium">Quality</th>
+                <th className="py-2.5 px-3 font-medium">Latency / Age</th>
                 <th className="py-2.5 px-3 font-medium">Volume Semantics</th>
-                <th className="py-2.5 px-3 font-medium text-right">Last Timestamp</th>
+                <th className="py-2.5 px-3 font-medium text-right">Source Timestamp</th>
               </tr>
             </thead>
             <tbody>
               {quotes.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-[var(--text-muted)]">
+                  <td colSpan={6} className="py-8 text-center text-[var(--text-muted)]">
                     No Capital.com quotes ingested yet for {snapshot.activeEnvironment}. Authenticate in API Vault to stream live prices.
                   </td>
                 </tr>
@@ -629,11 +698,24 @@ export function SystemHealthOperationsView({ mode }: { mode: 'HEALTH' | 'DIAGNOS
                     <td className="py-2 px-3 font-mono font-semibold">{q.brokerEpic}</td>
                     <td className="py-2 px-3 font-mono text-[11px]">{q.source}</td>
                     <td className={`py-2 px-3 font-mono text-[11px] ${q.quality === 'VALID' ? 'text-[var(--positive)]' : 'text-[var(--warning)]'}`}>
-                      {q.quality}
+                      <div>{q.quality}</div>
+                      {q.qualityReason && (
+                        <div className="text-[10px] text-[var(--text-muted)] truncate max-w-[200px]" title={q.qualityReason}>
+                          {q.qualityReason}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2 px-3 font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
+                      {typeof q.networkLatencyMs === 'number' ? `${q.networkLatencyMs}ms net` : '—'} ·{' '}
+                      {typeof q.sourceAgeMs === 'number'
+                        ? `${Math.round(q.sourceAgeMs / 1000)}s src`
+                        : typeof q.ingestedAgeMs === 'number'
+                          ? `${Math.round(q.ingestedAgeMs / 1000)}s ing`
+                          : '—'}
                     </td>
                     <td className="py-2 px-3 font-mono text-[11px] text-[var(--text-muted)]">{q.volumeSemantics}</td>
                     <td className="py-2 px-3 text-right font-mono tabular-nums">
-                      {new Date(q.timestamp).toLocaleTimeString()}
+                      {new Date(q.sourceTimestamp ?? q.timestamp).toLocaleTimeString()}
                     </td>
                   </tr>
                 ))

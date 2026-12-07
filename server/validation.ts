@@ -60,6 +60,12 @@ export const amendPositionSchema = z.object({
   takeProfit: z.number().finite().positive().nullable(),
 });
 
+export const partialCloseSchema = z.object({
+  closeSize: z.number().finite().positive('closeSize must be greater than 0'),
+  idempotencyKey: z.string().trim().min(4).max(128).optional(),
+  reason: z.string().trim().max(240).optional(),
+});
+
 export const authorizationScopeSchema = z.object({
   enabledEnvironments: z.array(environmentSchema).min(1),
   authorizedAccountIds: z.array(z.string().trim().min(1)).default([]),
@@ -139,11 +145,21 @@ export const aiProposeOrderSchema = z.object({
 export const positionSupervisionConfigSchema = z.object({
   enabled: z.boolean().optional(),
   autoAdjustProtection: z.boolean().optional(),
+  autoExecuteAdaptiveExits: z.boolean().optional(),
   breakevenTriggerR: z.number().finite().min(0.3).max(5).optional(),
   trailingTriggerR: z.number().finite().min(0.5).max(10).optional(),
   trailingDistanceR: z.number().finite().min(0.2).max(5).optional(),
+  partialCloseTriggerR: z.number().finite().min(0.5).max(8).optional(),
+  partialCloseFraction: z.number().finite().min(0.1).max(0.8).optional(),
   maxSpreadToAtrWarningPct: z.number().finite().min(5).max(80).optional(),
   volatilitySpikeMultiplier: z.number().finite().min(1.1).max(6).optional(),
+});
+
+export const automatedUniverseUpdateSchema = z.object({
+  environment: environmentSchema,
+  enabled: z.boolean().optional(),
+  epics: z.array(z.string().trim().min(1).max(64)).max(100).optional(),
+  disabledEpics: z.array(z.string().trim().min(1).max(64)).max(100).optional(),
 });
 
 export const emergencyActionSchema = z.object({

@@ -160,6 +160,59 @@ export interface MarketQuote {
   lastTradedVolume: number | null;
   timestamp: string;
   ingestedAt: string;
+  sourceTimestamp?: string;
+  processedAt?: string;
+  lastValidUpdateAt?: string;
+  sourceAgeMs?: number;
+  ingestedAgeMs?: number;
+  networkLatencyMs?: number;
+  abnormalMoveDetected?: boolean;
+  qualityReason?: string;
+}
+
+export interface MarketFeedHealthStatus {
+  environment: BrokerEnvironment;
+  streamConnected: boolean;
+  lastStreamTickAt: string | null;
+  restFallbackActive: boolean;
+  lastRestFallbackAt: string | null;
+  reconnectCount: number;
+  validQuoteCount: number;
+  staleQuoteCount: number;
+  rejectedInvalidBidAskCount: number;
+  rejectedOutOfOrderCount: number;
+  abnormalMoveCount: number;
+  candleValidationFailures: number;
+  status: 'HEALTHY' | 'REST_FALLBACK' | 'DEGRADED' | 'DISCONNECTED';
+  detail: string;
+}
+
+export interface PortfolioRiskMatrixEntry {
+  epicA: string;
+  epicB: string;
+  covariance: number;
+  correlation: number;
+}
+
+export interface PortfolioRiskAnalytics {
+  computedAt: string;
+  environment: BrokerEnvironment;
+  confidenceLevelPct: number;
+  alignedTimestampsCount: number;
+  overlapSufficient: boolean;
+  fallbackAssumptionUsed: boolean;
+  disclosure: string;
+  positionCount: number;
+  portfolioNotional: number;
+  historicalVar95: number;
+  historicalVar99: number;
+  parametricVar95: number;
+  parametricVar99: number;
+  expectedShortfall95: number;
+  expectedShortfall99: number;
+  undiversifiedVar95: number;
+  diversificationBenefitCash: number;
+  covarianceMatrix: PortfolioRiskMatrixEntry[];
 }
 
 export type CandleResolution =
@@ -447,6 +500,135 @@ export interface ExecutionAuthorizationGateResult {
   reasons: string[];
 }
 
+export type PositionAdaptiveAction =
+  | 'HOLD'
+  | 'PROTECT_PROFIT'
+  | 'TRAIL_STOP'
+  | 'PARTIAL_CLOSE'
+  | 'EARLY_EXIT'
+  | 'STRUCTURAL_EXIT'
+  | 'OPPORTUNITY_ROTATION'
+  | 'EMERGENCY_EXIT';
+
+export type PositionManagementStatus =
+  | 'ACTIVE_SUPERVISION'
+  | 'AMEND_PENDING'
+  | 'PARTIAL_CLOSE_PENDING'
+  | 'CLOSE_PENDING'
+  | 'RECONCILIATION_REQUIRED'
+  | 'SUSPENDED_DEGRADED'
+  | 'CLOSED';
+
+export interface PositionPriceActionMetrics {
+  bid: number;
+  ask: number;
+  spread: number;
+  spreadToAtrPct: number;
+  velocityPctPerBar: number;
+  accelerationPctPerBar: number;
+  momentumDeterioration: boolean;
+  trendAligned: boolean;
+  failedBreakoutDetected: boolean;
+  rejectionCandleDetected: boolean;
+  volatilityRatio: number;
+  regime: MarketRegime;
+  higherTfAligned: 'ALIGNED' | 'NEUTRAL' | 'COUNTER' | 'UNAVAILABLE';
+}
+
+export interface PositionPerformanceMetrics {
+  unrealizedPnl: number;
+  realizedPartialPnl: number;
+  currentRMultiple: number;
+  mfePrice: number;
+  maePrice: number;
+  mfeR: number;
+  maeR: number;
+  stopDistance: number;
+  remainingTargetDistance: number | null;
+  remainingRewardR: number | null;
+  estimatedCostCash: number;
+  timeInPositionMs: number;
+  marginCommitted: number;
+  notionalCommitted: number;
+}
+
+export interface PositionExpectedValueEstimate {
+  probabilityTargetEstimate: number;
+  probabilityStopEstimate: number;
+  remainingRewardR: number;
+  remainingRiskR: number;
+  estimatedRemainingCostR: number;
+  evHoldR: number;
+  calibrationStatus: 'ESTIMATE_UNVERIFIED' | 'PARTIAL_CALIBRATION' | 'CALIBRATED';
+  disclosure: string;
+}
+
+export interface OpportunityRotationCandidate {
+  epic: string;
+  instrumentId: string;
+  direction: OrderDirection;
+  expectedNetReturnR: number;
+  estimatedCostR: number;
+  spreadToAtrPct: number;
+  correlationPenalty: number;
+  marginRequired: number;
+  minDealFeasible: boolean;
+  rationale: string;
+}
+
+export interface PositionDecisionEvaluation {
+  evaluatedAt: string;
+  positionId: string;
+  dealId: string;
+  brokerEpic: string;
+  action: PositionAdaptiveAction;
+  urgency: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  confidencePct: number;
+  proposedStopLoss: number | null;
+  proposedTakeProfit: number | null;
+  partialCloseRatio: number | null;
+  priceAction: PositionPriceActionMetrics;
+  performance: PositionPerformanceMetrics;
+  expectedValue: PositionExpectedValueEstimate;
+  alternativeOpportunity: OpportunityRotationCandidate | null;
+  netOpportunityAdvantageR: number | null;
+  nextProtectiveAction: string;
+  rationale: string;
+  executed: boolean;
+  executionNote?: string;
+}
+
+export interface PortfolioPositionAnalysis {
+  evaluatedAt: string;
+  environment: BrokerEnvironment;
+  openCount: number;
+  totalUnrealizedPnl: number;
+  totalRealizedPartialPnl: number;
+  totalMarginCommitted: number;
+  decisions: PositionDecisionEvaluation[];
+  topAlternative: OpportunityRotationCandidate | null;
+}
+
+export interface PositionOperationRecord {
+  operationId: string;
+  idempotencyKey?: string;
+  positionId: string;
+  dealId: string;
+  environment: BrokerEnvironment;
+  accountId: string;
+  operationType: 'CLOSE' | 'PARTIAL_CLOSE' | 'AMEND';
+  requestedSize?: number;
+  executedSize?: number;
+  executedPrice?: number | null;
+  realizedPnl?: number | null;
+  dealReference: string | null;
+  status: 'PENDING' | 'CONFIRMED' | 'REJECTED' | 'RECONCILIATION_REQUIRED';
+  reason: string;
+  actor: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Position {
   positionId: string;
   dealId: string;
@@ -457,6 +639,7 @@ export interface Position {
   brokerEpic: string;
   direction: OrderDirection;
   size: number;
+  initialSize?: number;
   entryPrice: number;
   currentBid: number;
   currentAsk: number;
@@ -465,12 +648,24 @@ export interface Position {
   marginUsed: number;
   leverageUsed?: number;
   unrealizedPnl: number;
+  realizedPartialPnl?: number;
+  partialCloseCount?: number;
   financingCost: number;
   origin: 'MANUAL' | 'STRATEGY';
   strategyId: string | null;
   openedAt: string;
   lastReconciledAt: string;
-  status: 'OPEN' | 'CLOSED';
+  status: 'OPEN' | 'CLOSE_PENDING' | 'RECONCILIATION_REQUIRED' | 'CLOSED';
+  managementStatus?: PositionManagementStatus;
+  pendingOperationId?: string | null;
+  pendingDealReference?: string | null;
+  pendingOperationType?: 'CLOSE' | 'PARTIAL_CLOSE' | 'AMEND' | null;
+  pendingClosePrice?: number | null;
+  mfePrice?: number;
+  maePrice?: number;
+  mfeR?: number;
+  maeR?: number;
+  lastEvaluation?: PositionDecisionEvaluation | null;
   closedAt?: string;
   closePrice?: number;
   realizedPnl?: number;
@@ -595,6 +790,7 @@ export interface ProbabilityCalibrationMetrics {
   outOfSampleWinRatePct: number;
   buckets: CalibrationBucket[];
   calibrationQuality: 'GOOD' | 'MODERATE' | 'POOR' | 'INSUFFICIENT_SAMPLE';
+  disclosure?: string;
 }
 
 export interface ParameterSensitivityPoint {
@@ -763,9 +959,12 @@ export interface BacktestResult {
 export interface PositionSupervisionConfig {
   enabled: boolean;
   autoAdjustProtection: boolean;
+  autoExecuteAdaptiveExits?: boolean;
   breakevenTriggerR: number;
   trailingTriggerR: number;
   trailingDistanceR: number;
+  partialCloseTriggerR?: number;
+  partialCloseFraction?: number;
   maxSpreadToAtrWarningPct: number;
   volatilitySpikeMultiplier: number;
 }
@@ -781,6 +980,13 @@ export interface PositionSupervisionEvent {
     | 'HOLD'
     | 'MOVE_SL_BREAKEVEN'
     | 'TRAIL_STOP_LOSS'
+    | 'PROTECT_PROFIT'
+    | 'TRAIL_STOP'
+    | 'PARTIAL_CLOSE'
+    | 'EARLY_EXIT'
+    | 'STRUCTURAL_EXIT'
+    | 'OPPORTUNITY_ROTATION'
+    | 'EMERGENCY_EXIT'
     | 'ALERT_VOLATILITY_SPIKE'
     | 'ALERT_SPREAD_EXPANSION'
     | 'ALERT_STALE_QUOTE'
@@ -792,6 +998,7 @@ export interface PositionSupervisionEvent {
   currentRMultiple: number;
   spreadToAtrPct: number;
   volatilityRatio: number;
+  evHoldR?: number;
   rationale: string;
 }
 
@@ -901,6 +1108,14 @@ export interface AtieAutonomousConfig {
   monitoredEpics: string[];
   lastScanAt: string | null;
   recentDecisions: AtieAutonomousDecision[];
+}
+
+export interface AutomatedTradingUniverseEnvironmentConfig {
+  enabled: boolean;
+  epics: string[];
+  disabledEpics: string[];
+  updatedAt: string;
+  updatedBy?: string;
 }
 
 export interface EconomicEvent {
@@ -1044,6 +1259,164 @@ export interface BrokerAccountPreferences {
   fetchedAt: string;
 }
 
+export type FinancialCashFlowType =
+  | 'TRADE_PNL'
+  | 'PARTIAL_CLOSE_PNL'
+  | 'COMMISSION'
+  | 'OVERNIGHT_FINANCING'
+  | 'DEPOSIT'
+  | 'WITHDRAWAL';
+
+export interface FinancialLedgerEntry {
+  entryId: string;
+  dedupeKey: string;
+  brokerDealId: string;
+  orderId: string | null;
+  accountId: string;
+  environment: BrokerEnvironment;
+  instrument: string;
+  executedQty: number;
+  executionPrice: number | null;
+  realizedPnl: number;
+  feesAndFinancing: number;
+  cashFlowType: FinancialCashFlowType;
+  origin: 'MANUAL' | 'STRATEGY' | 'ATIE_AUTONOMOUS' | 'BROKER_EXTERNAL';
+  strategyId: string | null;
+  executionTimestamp: string;
+  reconciliationTimestamp: string;
+  accountingStatus: 'BROKER_CONFIRMED' | 'RECONCILED_FROM_POSITION' | 'PENDING_RECONCILIATION';
+  note?: string;
+}
+
+export interface DailyPerformanceRecord {
+  dateKey: string;
+  startingEquity: number;
+  endingEquity: number;
+  peakEquityIntraday: number;
+  intradayDrawdownPct: number;
+  externalCashFlows: number;
+  realizedProfit: number;
+  realizedLoss: number;
+  netRealizedPnl: number;
+  commissions: number;
+  financingFees: number;
+  dailyReturnPct: number;
+  tradesOpened: number;
+  tradesClosed: number;
+  winningCloses: number;
+  losingCloses: number;
+}
+
+export interface InstrumentPerformanceAttribution {
+  instrument: string;
+  trades: number;
+  wins: number;
+  losses: number;
+  grossRealizedPnl: number;
+  feesAndFinancing: number;
+  netRealizedPnl: number;
+  openUnrealizedPnl: number;
+}
+
+export interface StrategyPerformanceAttribution {
+  strategyKey: string;
+  category: 'MANUAL' | 'AUTOMATED';
+  trades: number;
+  wins: number;
+  winRatePct: number;
+  netRealizedPnl: number;
+  openUnrealizedPnl: number;
+}
+
+export interface SmallAccountInstrumentFeasibility {
+  epic: string;
+  displayName: string;
+  minDealSize: number;
+  sizeIncrement: number;
+  supportsFractional: boolean;
+  effectiveLeverage: number;
+  executablePrice: number;
+  minMarginRequired: number;
+  recommendedStopDistance: number;
+  minRiskAt1UnitOrMinDeal: number;
+  minAccountCapitalRequired: number;
+  feasibleForAvailableMargin: boolean;
+  reason: string;
+}
+
+export interface AdaptiveCapitalAllocationAdvice {
+  posture: 'EXPAND_WITHIN_CEILING' | 'BALANCED_COMPOUNDING' | 'DEFENSIVE_THROTTLE' | 'PRESERVE_CASH';
+  recommendedAction: 'DEPLOY_NEW_OPPORTUNITY' | 'MAINTAIN_EXISTING' | 'REDUCE_EXPOSURE' | 'REMAIN_IN_CASH';
+  effectiveRiskPerTradeCeilingPct: number;
+  deployableCapital: number;
+  marginHeadroomPct: number;
+  rationale: string;
+}
+
+export interface AccountCapitalIntelligence {
+  computedAt: string;
+  environment: BrokerEnvironment;
+  accountId: string;
+  accountCurrency: string;
+  reportingTimezone: string;
+  todayDateKey: string;
+  balance: number;
+  equity: number;
+  availableFunds: number;
+  usedMargin: number;
+  freeMargin: number;
+  marginUtilizationPct: number;
+  openExposureNotional: number;
+  totalRealizedPnl: number;
+  unrealizedPnl: number;
+  netAccountPerformance: number;
+  peakEquity: number;
+  currentDrawdownCash: number;
+  currentDrawdownPct: number;
+  daily: {
+    realizedProfit: number;
+    realizedLoss: number;
+    netRealizedPnl: number;
+    unrealizedPnl: number;
+    commissions: number;
+    financingFees: number;
+    otherCosts: number;
+    dailyProfitPct: number;
+    dailyLossPct: number;
+    highestEquityToday: number;
+    intradayDrawdownPct: number;
+    positionsOpened: number;
+    positionsClosed: number;
+    winningCloses: number;
+    losingCloses: number;
+  };
+  cumulative: {
+    totalRealizedProfit: number;
+    totalRealizedLoss: number;
+    totalNetRealizedPnl: number;
+    totalDeposits: number;
+    totalWithdrawals: number;
+    netExternalCashFlows: number;
+    cumulativeReturnPct: number;
+    timeWeightedReturnPct: number;
+    historicalMaxDrawdownPct: number;
+    monthlyNetRealizedPnl: number;
+    monthlyReturnPct: number;
+    quarterlyNetRealizedPnl: number;
+    quarterlyReturnPct: number;
+  };
+  byInstrument: InstrumentPerformanceAttribution[];
+  byStrategy: StrategyPerformanceAttribution[];
+  byOrigin: {
+    manual: StrategyPerformanceAttribution;
+    automated: StrategyPerformanceAttribution;
+  };
+  growthHistory: DailyPerformanceRecord[];
+  allocationAdvice: AdaptiveCapitalAllocationAdvice;
+  smallAccountFeasibility: SmallAccountInstrumentFeasibility[];
+  portfolioRisk?: PortfolioRiskAnalytics | null;
+}
+
 export interface WorkstationSnapshot {
   authRequired: boolean;
   passcodeClaimed: boolean;
@@ -1079,9 +1452,15 @@ export interface WorkstationSnapshot {
   workspaces: WorkspaceLayout[];
   activeWorkspaceId: string;
   atieConfig: AtieAutonomousConfig;
+  automatedTradingUniverse?: Record<BrokerEnvironment, AutomatedTradingUniverseEnvironmentConfig>;
   authorizationAgreement?: OwnerAuthorizationAgreement;
   positionSupervisionConfig?: PositionSupervisionConfig;
   positionSupervisionEvents?: PositionSupervisionEvent[];
+  portfolioPositionAnalysis?: PortfolioPositionAnalysis | null;
+  positionOperations?: PositionOperationRecord[];
+  financialLedger?: FinancialLedgerEntry[];
+  capitalIntelligence?: AccountCapitalIntelligence | null;
+  marketFeedHealth?: MarketFeedHealthStatus;
   aiProviderStatus?: AIProviderStatus;
   serviceHealth: ServiceHealthItem[];
 }

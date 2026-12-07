@@ -57,6 +57,20 @@ function createHarness() {
   const marketFeed = new MarketFeedStore();
   const gold = buildGoldInstrument();
   store.state.instruments = [gold];
+  store.state.automatedTradingUniverse = {
+    DEMO: {
+      enabled: true,
+      epics: ['GOLD'],
+      disabledEpics: [],
+      updatedAt: new Date().toISOString(),
+    },
+    LIVE: {
+      enabled: true,
+      epics: [],
+      disabledEpics: [],
+      updatedAt: new Date().toISOString(),
+    },
+  };
 
   const demoAcc = store.state.accounts.find((a) => a.environment === 'DEMO')!;
   demoAcc.connected = true;

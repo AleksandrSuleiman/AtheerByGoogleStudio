@@ -7,6 +7,7 @@ import type {
   AtieAutonomousConfig,
   AuditEvent,
   AudioAlertConfig,
+  AutomatedTradingUniverseEnvironmentConfig,
   BackupSnapshot,
   BrokerAccount,
   BrokerConnectionMode,
@@ -16,6 +17,7 @@ import type {
   ConnectionDiagnosticEvent,
   EconomicEvent,
   EmergencyControlState,
+  FinancialLedgerEntry,
   IncidentItem,
   IndicatorDefaultsConfig,
   Instrument,
@@ -25,6 +27,7 @@ import type {
   OwnerAuthorizationAgreement,
   PersistedSessionRecord,
   Position,
+  PositionOperationRecord,
   PositionSizingConfig,
   PositionSupervisionConfig,
   PositionSupervisionEvent,
@@ -75,9 +78,16 @@ export interface PersistedState {
   workspaces: WorkspaceLayout[];
   activeWorkspaceId: string;
   atieConfig: AtieAutonomousConfig;
+  automatedTradingUniverse?: Record<BrokerEnvironment, AutomatedTradingUniverseEnvironmentConfig>;
   authorizationAgreement?: OwnerAuthorizationAgreement;
   positionSupervisionConfig?: PositionSupervisionConfig;
   positionSupervisionEvents?: PositionSupervisionEvent[];
+  positionOperations?: PositionOperationRecord[];
+  financialLedger?: FinancialLedgerEntry[];
+  dailyEquityTrackers?: Record<
+    string,
+    { dateKey: string; openingEquity: number; highestEquityToday: number; endingEquity: number }
+  >;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -1123,6 +1133,22 @@ export function createInitialState(): PersistedState {
       lastScanAt: null,
       recentDecisions: [],
     },
+    automatedTradingUniverse: {
+      DEMO: {
+        enabled: true,
+        epics: [],
+        disabledEpics: [],
+        updatedAt: nowIso,
+        updatedBy: 'System Initialization',
+      },
+      LIVE: {
+        enabled: true,
+        epics: [],
+        disabledEpics: [],
+        updatedAt: nowIso,
+        updatedBy: 'System Initialization',
+      },
+    },
     activeSessions: [],
     authorizationAgreement: createInitialAuthorizationAgreement({
       ownerIdentity: 'Project Owner',
@@ -1131,13 +1157,107 @@ export function createInitialState(): PersistedState {
     positionSupervisionConfig: {
       enabled: true,
       autoAdjustProtection: true,
+      autoExecuteAdaptiveExits: true,
       breakevenTriggerR: 1.0,
       trailingTriggerR: 1.6,
       trailingDistanceR: 0.9,
+      partialCloseTriggerR: 1.1,
+      partialCloseFraction: 0.5,
       maxSpreadToAtrWarningPct: 35,
       volatilitySpikeMultiplier: 1.85,
     },
     positionSupervisionEvents: [],
+    positionOperations: [],
+    financialLedger: [],
+    dailyEquityTrackers: {},
+  };
+}
+
+export function ensureAutomatedTradingUniverse(
+  state: PersistedState
+): Record<BrokerEnvironment, AutomatedTradingUniverseEnvironmentConfig> {
+  const nowIso = new Date().toISOString();
+  if (!state.automatedTradingUniverse) {
+    state.automatedTradingUniverse = {
+      DEMO: { enabled: true, epics: [], disabledEpics: [], updatedAt: nowIso, updatedBy: 'System Initialization' },
+      LIVE: { enabled: true, epics: [], disabledEpics: [], updatedAt: nowIso, updatedBy: 'System Initialization' },
+    };
+  }
+  for (const env of ['DEMO', 'LIVE'] as const) {
+    if (!state.automatedTradingUniverse[env]) {
+      state.automatedTradingUniverse[env] = {
+        enabled: true,
+        epics: [],
+        disabledEpics: [],
+        updatedAt: nowIso,
+        updatedBy: 'System Initialization',
+      };
+    } else {
+      state.automatedTradingUniverse[env].epics = Array.from(
+        new Set(
+          (state.automatedTradingUniverse[env].epics ?? [])
+            .map((e) => String(e).trim().toUpperCase())
+            .filter(Boolean)
+        )
+      );
+      state.automatedTradingUniverse[env].disabledEpics = Array.from(
+        new Set(
+          (state.automatedTradingUniverse[env].disabledEpics ?? [])
+            .map((e) => String(e).trim().toUpperCase())
+            .filter(Boolean)
+        )
+      );
+    }
+  }
+  return state.automatedTradingUniverse;
+}
+
+export function getAuthorizedAutomatedEpics(
+  state: PersistedState,
+  environment: BrokerEnvironment
+): string[] {
+  const universe = ensureAutomatedTradingUniverse(state)[environment];
+  if (!universe.enabled || universe.epics.length === 0) {
+    return [];
+  }
+  const disabled = new Set(universe.disabledEpics ?? []);
+  return universe.epics.filter((epic) => !disabled.has(epic));
+}
+
+export function isEpicAuthorizedForAutomatedEntry(
+  state: PersistedState,
+  environment: BrokerEnvironment,
+  epic: string
+): { allowed: boolean; reason: string } {
+  const normalized = String(epic).trim().toUpperCase();
+  const universe = ensureAutomatedTradingUniverse(state)[environment];
+  if (!universe.enabled) {
+    return {
+      allowed: false,
+      reason: `Automated Trading Universe is disabled for ${environment} — zero automated new entries permitted`,
+    };
+  }
+  if (universe.epics.length === 0) {
+    return {
+      allowed: false,
+      reason: `Owner Automated Trading Universe for ${environment} is empty — select instruments to permit automated entries`,
+    };
+  }
+  if (!universe.epics.includes(normalized)) {
+    return {
+      allowed: false,
+      reason: `${normalized} is not in the owner's ${environment} Automated Trading Universe (${universe.epics.join(', ')})`,
+    };
+  }
+  if ((universe.disabledEpics ?? []).includes(normalized)) {
+    return {
+      allowed: false,
+      reason: `${normalized} automated entries are paused in ${environment} Automated Trading Universe`,
+    };
+  }
+  return {
+    allowed: true,
+    reason: `${normalized} authorized in ${environment} Automated Trading Universe`,
   };
 }
 
@@ -1404,6 +1524,33 @@ export class StateStore {
       changed = true;
     }
 
+    if (!Array.isArray(s.positionOperations)) {
+      s.positionOperations = [];
+      changed = true;
+    }
+    if (!Array.isArray(s.financialLedger)) {
+      s.financialLedger = [];
+      changed = true;
+    }
+    if (!s.dailyEquityTrackers) {
+      s.dailyEquityTrackers = {};
+      changed = true;
+    }
+    if (s.positionSupervisionConfig) {
+      if (s.positionSupervisionConfig.autoExecuteAdaptiveExits === undefined) {
+        s.positionSupervisionConfig.autoExecuteAdaptiveExits = true;
+        changed = true;
+      }
+      if (s.positionSupervisionConfig.partialCloseTriggerR === undefined) {
+        s.positionSupervisionConfig.partialCloseTriggerR = 1.1;
+        changed = true;
+      }
+      if (s.positionSupervisionConfig.partialCloseFraction === undefined) {
+        s.positionSupervisionConfig.partialCloseFraction = 0.5;
+        changed = true;
+      }
+    }
+
     // One-time v2 upgrade: owner-approved LIVE automated trading + all Capital.com CFD strategies armed in DEMO & LIVE
     if ((s.policyMigrationVersion ?? 1) < 2) {
       s.riskPolicy.LIVE.allowAutomatedTrading = true;
@@ -1489,6 +1636,10 @@ export class StateStore {
     }
     if (!s.positionSupervisionEvents) {
       s.positionSupervisionEvents = [];
+      changed = true;
+    }
+    if (!s.automatedTradingUniverse) {
+      ensureAutomatedTradingUniverse(s);
       changed = true;
     }
     if (this.ensureStrategyQualifications()) {

@@ -8,6 +8,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { defaultAiRegistry } from './server/aiProvider.ts';
 import { computeStrategyHealth, runAtieAnalysis } from './server/atieEngine.ts';
 import { AuthorizationService } from './server/authorizationService.ts';
+import { computeAccountCapitalIntelligence } from './server/capitalEngine.ts';
 import { CapitalComAdapter, defaultLeverageForAssetClass } from './server/capitalAdapter.ts';
 import { ExecutionOrchestrator } from './server/executionOrchestrator.ts';
 import { MarketFeedStore } from './server/marketFeed.ts';
@@ -21,7 +22,11 @@ import {
   verifyAuditChain,
   verifyPasscode,
 } from './server/security.ts';
-import { StateStore } from './server/store.ts';
+import {
+  ensureAutomatedTradingUniverse,
+  getAuthorizedAutomatedEpics,
+  StateStore,
+} from './server/store.ts';
 import {
   createDefaultQualification,
   evaluateLiveSignal,
@@ -33,9 +38,11 @@ import {
 import type {
   AssetClass,
   BrokerEnvironment,
+  Candle,
   CandleResolution,
   ConfigRevisionRecord,
   Instrument,
+  OpportunityRotationCandidate,
   PersistedSessionRecord,
   WorkstationSnapshot,
 } from './server/types.ts';
@@ -47,10 +54,12 @@ import {
   authorizationAcceptSchema,
   authorizationScopeSchema,
   authorizationSuspendRevokeSchema,
+  automatedUniverseUpdateSchema,
   backtestRunSchema,
   emergencyActionSchema,
   environmentSwitchSchema,
   parseRequestBody,
+  partialCloseSchema,
   positionSupervisionConfigSchema,
   riskPreflightSchema,
   strategyLifecycleTransitionSchema,
@@ -156,6 +165,28 @@ function buildSnapshot(): WorkstationSnapshot {
   const streamLive = capitalAdapter.isStreamConnected(activeEnv);
   const liveArmed = Boolean(state.accounts.find((a) => a.environment === 'LIVE')?.liveArmed);
 
+  const openPosEpics = Array.from(
+    new Set(
+      state.positions
+        .filter((p) => p.environment === activeEnv && p.status !== 'CLOSED')
+        .map((p) => p.brokerEpic)
+    )
+  );
+  const candlesByEpic: Record<string, Candle[]> = {};
+  for (const epic of openPosEpics) {
+    const cached =
+      marketFeed.getCandles(activeEnv, epic, state.atieConfig?.resolution ?? 'MINUTE_15', 600_000) ??
+      marketFeed.getCandles(activeEnv, epic, 'HOUR', 600_000);
+    if (cached && cached.length > 0) {
+      candlesByEpic[epic] = cached;
+    }
+  }
+  const feedHealth = marketFeed.getHealthStatus(
+    activeEnv,
+    state.riskPolicy[activeEnv].maxQuoteAgeMs,
+    streamLive
+  );
+
   return {
     authRequired: true,
     passcodeClaimed: Boolean(process.env.ATHEER_ADMIN_PASSCODE || state.operatorPasscodeHash),
@@ -194,9 +225,23 @@ function buildSnapshot(): WorkstationSnapshot {
     workspaces: state.workspaces,
     activeWorkspaceId: state.activeWorkspaceId,
     atieConfig: state.atieConfig,
+    automatedTradingUniverse: ensureAutomatedTradingUniverse(state),
     authorizationAgreement: authorizationService.getAgreement(),
     positionSupervisionConfig: positionSupervision.getConfig(),
     positionSupervisionEvents: state.positionSupervisionEvents ?? [],
+    portfolioPositionAnalysis: positionSupervision.getLastPortfolioAnalysis(activeEnv),
+    positionOperations: (state.positionOperations ?? []).slice(0, 60),
+    financialLedger: (state.financialLedger ?? [])
+      .filter((e) => e.environment === activeEnv)
+      .slice(0, 100),
+    capitalIntelligence: computeAccountCapitalIntelligence(
+      state,
+      activeEnv,
+      activeQuotes,
+      new Date(),
+      candlesByEpic
+    ),
+    marketFeedHealth: feedHealth,
     aiProviderStatus: aiRegistry.getStatus(),
     serviceHealth: [
       {
@@ -228,12 +273,14 @@ function buildSnapshot(): WorkstationSnapshot {
       },
       {
         service: 'Capital.com Market Feed',
-        status: quoteCount > 0 ? 'HEALTHY' : 'DEGRADED',
+        status:
+          feedHealth.status === 'HEALTHY'
+            ? 'HEALTHY'
+            : feedHealth.status === 'REST_FALLBACK'
+            ? 'HEALTHY'
+            : 'DEGRADED',
         latencyMs: streamLive ? 12 : null,
-        detail:
-          quoteCount > 0
-            ? `${quoteCount} real broker quotes (${streamLive ? 'WS Live' : 'REST Polled'})`
-            : `No quotes ingested for ${activeEnv} — connect Capital.com session`,
+        detail: feedHealth.detail,
         lastCheckedAt: nowIso,
       },
       {
@@ -343,6 +390,9 @@ async function startServer() {
   });
 
   capitalAdapter.setStreamEventHandler((environment, status, event) => {
+    if (status === 'WARNING' && event.includes('scheduling reconnect')) {
+      marketFeed.recordStreamReconnect(environment);
+    }
     store.state.diagnostics.unshift({
       id: `diag-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       timestamp: new Date().toISOString(),
@@ -363,6 +413,7 @@ async function startServer() {
     const openPosEpics = store.state.positions
       .filter((p) => p.environment === environment && p.status === 'OPEN')
       .map((p) => p.brokerEpic);
+    const universeEpics = getAuthorizedAutomatedEpics(store.state, environment);
     const strategyEpics = store.state.strategies.flatMap((s) => s.assignedEpics);
     const watchlistEpics = store.state.instruments
       .filter((i) => i.inWatchlist)
@@ -388,6 +439,7 @@ async function startServer() {
 
     const epics = Array.from(
       new Set([
+        ...universeEpics,
         ...watchlistEpics,
         ...openPosEpics,
         ...activeOrderEpics,
@@ -400,17 +452,18 @@ async function startServer() {
 
     capitalAdapter.connectStreaming(environment, epics, (tick) => {
       const inst = store.state.instruments.find((i) => i.brokerEpic === tick.brokerEpic);
-      const updated = marketFeed.applyStreamingTick(
+      const tickRes = marketFeed.applyStreamingTickChecked(
         environment,
         inst?.instrumentId ?? `cap-${tick.brokerEpic.toLowerCase()}`,
-        tick
+        tick,
+        { maxSourceAgeMs: store.state.riskPolicy[environment].maxQuoteAgeMs }
       );
-      if (store.state.activeEnvironment === environment) {
+      if (tickRes.accepted && store.state.activeEnvironment === environment) {
         riskOms.refreshAccountMarkToMarket();
         positionSupervision.evaluatePositionTick(environment, tick.brokerEpic).catch(() => {});
         broadcast({
           type: 'TICK',
-          quotes: [updated],
+          quotes: [tickRes.quote],
           accounts: store.state.accounts,
           positions: store.state.positions.filter((p) => p.status === 'OPEN'),
           timestamp: tick.timestamp,
@@ -1380,9 +1433,67 @@ async function startServer() {
     res.json({ config: updated });
   });
 
+  const collectAlternativeCandidates = (env: BrokerEnvironment): OpportunityRotationCandidate[] => {
+    const account = store.state.accounts.find((a) => a.environment === env);
+    if (!account) return [];
+    const envQuotes = marketFeed.getAllQuotes(env);
+    const openEpics = new Set(
+      store.state.positions
+        .filter((p) => p.environment === env && p.status !== 'CLOSED')
+        .map((p) => p.brokerEpic)
+    );
+    const monitored = getAuthorizedAutomatedEpics(store.state, env);
+    if (monitored.length === 0) return [];
+    const res = store.state.atieConfig.resolution;
+    const candidates: OpportunityRotationCandidate[] = [];
+
+    for (const epic of monitored) {
+      if (openEpics.has(epic)) continue;
+      const inst = store.state.instruments.find((i) => i.brokerEpic === epic);
+      const quote = envQuotes[epic];
+      const candles = marketFeed.getCandles(env, epic, res, 180_000);
+      if (!inst || !quote || quote.quality !== 'VALID' || !candles || candles.length < 40) continue;
+      const snap = runAtieAnalysis({
+        state: store.state,
+        environment: env,
+        instrument: inst,
+        quote,
+        allQuotes: envQuotes,
+        candles,
+        higherTfCandles: marketFeed.getCandles(env, epic, res === 'DAY' ? 'DAY' : 'HOUR', 300_000) ?? [],
+        resolution: res,
+        account,
+      });
+      if (snap.verdict === 'ACTIONABLE_PROPOSAL' && snap.proposal && snap.proposal.expectedValueNetCostR > 0) {
+        const mark = snap.proposal.entryPrice || quote.ask;
+        const marginReq = mark * inst.spec.minDealSize * (inst.spec.contractSize || 1) * (inst.spec.marginFactorPct / 100);
+        const sameAssetOpen = store.state.positions.some(
+          (p) =>
+            p.environment === env &&
+            p.status === 'OPEN' &&
+            store.state.instruments.find((i) => i.brokerEpic === p.brokerEpic)?.assetClass === inst.assetClass
+        );
+        candidates.push({
+          epic,
+          instrumentId: inst.instrumentId,
+          direction: snap.proposal.direction,
+          expectedNetReturnR: snap.proposal.expectedValueNetCostR,
+          estimatedCostR: Number((snap.multiTimeframeSummary.spreadToAtrPct / 100).toFixed(3)),
+          spreadToAtrPct: snap.multiTimeframeSummary.spreadToAtrPct,
+          correlationPenalty: sameAssetOpen ? 0.12 : 0,
+          marginRequired: Number(marginReq.toFixed(2)),
+          minDealFeasible: account.availableMargin >= marginReq,
+          rationale: snap.verdictReason,
+        });
+      }
+    }
+    return candidates;
+  };
+
   app.post('/api/v1/positions/supervision/run', requireOperatorAuth, async (_req, res) => {
     const env = store.state.activeEnvironment;
-    const events = await positionSupervision.runSupervisionSweep(env, true);
+    const alts = collectAlternativeCandidates(env);
+    const events = await positionSupervision.runSupervisionSweep(env, true, alts);
     broadcast({ type: 'SNAPSHOT_UPDATED' });
     res.json({ evaluatedPositions: events.length, events });
   });
@@ -1481,14 +1592,34 @@ async function startServer() {
   app.post('/api/v1/positions/:positionId/close', requireOperatorAuth, async (req, res) => {
     try {
       const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
+      const body = (req.body ?? {}) as { idempotencyKey?: string; reason?: string };
       const pos = await riskOms.closePosition(
         String(req.params.positionId),
-        sess?.actor || 'Owner'
+        sess?.actor || 'Owner',
+        { idempotencyKey: body.idempotencyKey, reason: body.reason }
       );
       broadcast({ type: 'SNAPSHOT_UPDATED' });
       res.json({ position: pos });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Close failed' });
+    }
+  });
+
+  app.post('/api/v1/positions/:positionId/partial-close', requireOperatorAuth, async (req, res) => {
+    const parsed = parseRequestBody(partialCloseSchema, req, res);
+    if (!parsed) return;
+    try {
+      const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
+      const pos = await riskOms.partialClosePosition(
+        String(req.params.positionId),
+        parsed.closeSize,
+        sess?.actor || 'Owner',
+        { idempotencyKey: parsed.idempotencyKey, reason: parsed.reason }
+      );
+      broadcast({ type: 'SNAPSHOT_UPDATED' });
+      res.json({ position: pos });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Partial close failed' });
     }
   });
 
@@ -2021,6 +2152,75 @@ async function startServer() {
     store.save();
     broadcast({ type: 'SNAPSHOT_UPDATED' });
     res.json({ atieConfig: cfg });
+  });
+
+  app.put('/api/v1/automation/universe', requireOperatorAuth, async (req, res) => {
+    const parsed = parseRequestBody(automatedUniverseUpdateSchema, req, res);
+    if (!parsed) return;
+    const universeMap = ensureAutomatedTradingUniverse(store.state);
+    const current = universeMap[parsed.environment];
+    const nowIso = new Date().toISOString();
+    const sess = (req as Request & { operatorSession?: PersistedSessionRecord }).operatorSession;
+    const actor = sess?.actor || 'Owner';
+
+    const nextEpics = parsed.epics
+      ? Array.from(new Set(parsed.epics.map((e) => e.trim().toUpperCase()).filter(Boolean)))
+      : current.epics;
+    const nextDisabled = parsed.disabledEpics
+      ? Array.from(
+          new Set(
+            parsed.disabledEpics
+              .map((e) => e.trim().toUpperCase())
+              .filter((e) => nextEpics.includes(e))
+          )
+        )
+      : current.disabledEpics.filter((e) => nextEpics.includes(e));
+
+    universeMap[parsed.environment] = {
+      enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : current.enabled,
+      epics: nextEpics,
+      disabledEpics: nextDisabled,
+      updatedAt: nowIso,
+      updatedBy: actor,
+    };
+
+    if (parsed.environment === store.state.activeEnvironment) {
+      store.state.atieConfig.monitoredEpics = nextEpics.filter((e) => !nextDisabled.includes(e));
+      if (capitalAdapter.hasActiveSession(parsed.environment)) {
+        for (const epic of nextEpics.slice(0, 12)) {
+          if (!store.state.instruments.some((i) => i.brokerEpic === epic)) {
+            try {
+              const detail = await capitalAdapter.fetchMarketDetail(parsed.environment, epic);
+              mergeBrokerInstruments([detail.instrument]);
+              if (detail.quote) marketFeed.upsertQuote(parsed.environment, detail.quote);
+            } catch {
+              // Non-fatal; REST poll / search will retry
+            }
+          }
+        }
+        startCapitalStream(parsed.environment);
+      }
+    }
+
+    store.appendAudit({
+      actor,
+      domain: 'CONFIG',
+      environment: parsed.environment,
+      action: 'AUTOMATED_UNIVERSE_UPDATED',
+      correlationId: `univ-${parsed.environment}-${Date.now()}`,
+      summary: `Updated ${parsed.environment} Automated Trading Universe (${
+        universeMap[parsed.environment].enabled ? 'ENABLED' : 'DISABLED'
+      }): [${nextEpics.join(', ') || 'EMPTY — 0 auto entries permitted'}]${
+        nextDisabled.length > 0 ? ` (paused: ${nextDisabled.join(', ')})` : ''
+      }`,
+    });
+    store.save();
+    broadcast({ type: 'SNAPSHOT_UPDATED' });
+    res.json({
+      environment: parsed.environment,
+      universe: universeMap[parsed.environment],
+      authorizedEpics: getAuthorizedAutomatedEpics(store.state, parsed.environment),
+    });
   });
 
   app.post('/api/v1/ai/run-cycle', requireOperatorAuth, async (_req, res) => {
@@ -2557,8 +2757,9 @@ async function startServer() {
         const { closedPositions, changed } = await riskOms.reconcileBrokerState(env, {
           fullSubAccountSweep: fullSubSweep,
         });
+        const alts = collectAlternativeCandidates(env);
         const supervisionEvents = await positionSupervision
-          .runSupervisionSweep(env, false)
+          .runSupervisionSweep(env, false, alts)
           .catch(() => []);
         if (closedPositions.length > 0) {
           broadcast({
@@ -2606,13 +2807,16 @@ async function startServer() {
         });
 
         if (staleOrUnstreamed.length > 0) {
+          marketFeed.recordRestFallback(env);
           const { quotes } = await capitalAdapter.fetchMarkets(
             env,
             undefined,
             staleOrUnstreamed.slice(0, 40)
           );
           for (const q of quotes) {
-            marketFeed.upsertQuote(env, q);
+            marketFeed.upsertQuote(env, q, {
+              maxSourceAgeMs: store.state.riskPolicy[env].maxQuoteAgeMs,
+            });
           }
           if (quotes.length > 0) {
             riskOms.refreshAccountMarkToMarket();
@@ -2626,7 +2830,7 @@ async function startServer() {
           }
         }
 
-        // Flag any remaining quotes exceeding policy maxQuoteAgeMs as STALE
+        // Flag any remaining quotes exceeding policy maxQuoteAgeMs (by sourceTimestamp OR ingestedAt) as STALE
         marketFeed.refreshFreshness(env, store.state.riskPolicy[env].maxQuoteAgeMs);
       }
     } catch {
@@ -2685,10 +2889,12 @@ async function startServer() {
       }
 
       const activeAccount = store.state.accounts.find((a) => a.environment === env);
+      const authorizedAutoEpics = new Set(getAuthorizedAutomatedEpics(store.state, env));
 
       for (const strat of store.state.strategies) {
         if (!strat.armedEnvironments.includes(env)) continue;
         for (const epic of strat.assignedEpics) {
+          if (!authorizedAutoEpics.has(epic.trim().toUpperCase())) continue;
           const inst = store.state.instruments.find((i) => i.brokerEpic === epic);
           const quote = marketFeed.getQuote(env, epic);
           if (!inst || !quote) continue;
@@ -2833,20 +3039,16 @@ async function startServer() {
       const activeAccount = store.state.accounts.find((a) => a.environment === env);
       const canAutoTradeEnv = env === 'DEMO' || Boolean(activeAccount?.liveArmed);
 
-      const candidateEpics = Array.from(
-        new Set(
-          cfg.monitoredEpics.length > 0
-            ? cfg.monitoredEpics
-            : [
-                ...store.state.instruments.filter((i) => i.inWatchlist).map((i) => i.brokerEpic),
-                'GOLD',
-                'BTCUSD',
-                'EURUSD',
-                'US500',
-                'OIL_CRUDE',
-              ]
-        )
-      ).slice(0, 8);
+      const candidateEpics = getAuthorizedAutomatedEpics(store.state, env).slice(0, 12);
+      if (candidateEpics.length === 0) {
+        store.save();
+        broadcast({ type: 'SNAPSHOT_UPDATED' });
+        return {
+          executed: 0,
+          evaluated: 0,
+          skipped: `Owner automated trading universe for ${env} is empty — zero automated new entries permitted.`,
+        };
+      }
 
       const higherRes: CandleResolution =
         cfg.resolution === 'MINUTE' || cfg.resolution === 'MINUTE_5' || cfg.resolution === 'MINUTE_15'

@@ -960,6 +960,8 @@ export function PositionsView() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editSl, setEditSl] = useState('');
   const [editTp, setEditTp] = useState('');
+  const [partialId, setPartialId] = useState<string | null>(null);
+  const [partialSizeInput, setPartialSizeInput] = useState('');
   const [subFilter, setSubFilter] = useState<string>('ALL');
 
   if (!snapshot) return null;
@@ -969,20 +971,40 @@ export function PositionsView() {
   const subAccounts = activeAcc?.subAccounts ?? [];
   const subNameMap = new Map(subAccounts.map((sa) => [sa.accountId, sa.accountName]));
 
-  const allOpen = snapshot.positions.filter((p) => p.environment === env && p.status === 'OPEN');
+  const allOpen = snapshot.positions.filter((p) => p.environment === env && p.status !== 'CLOSED');
   const allClosed = snapshot.positions.filter((p) => p.environment === env && p.status === 'CLOSED');
   const open = subFilter === 'ALL' ? allOpen : allOpen.filter((p) => p.accountId === subFilter);
   const closed =
     subFilter === 'ALL' ? allClosed : allClosed.filter((p) => p.accountId === subFilter);
   const totalUnrealized = open.reduce((acc, p) => acc + p.unrealizedPnl, 0);
+  const totalPartialRealized = open.reduce((acc, p) => acc + (p.realizedPartialPnl ?? 0), 0);
+  const portfolioAnalysis = snapshot.portfolioPositionAnalysis;
+
+  const decisionColor = (action?: string) => {
+    switch (action) {
+      case 'PROTECT_PROFIT':
+      case 'TRAIL_STOP':
+        return 'text-[var(--positive)]';
+      case 'PARTIAL_CLOSE':
+        return 'text-[var(--accent-gold)]';
+      case 'EARLY_EXIT':
+      case 'OPPORTUNITY_ROTATION':
+        return 'text-[var(--warning)]';
+      case 'STRUCTURAL_EXIT':
+      case 'EMERGENCY_EXIT':
+        return 'text-[var(--negative)]';
+      default:
+        return 'text-[var(--accent-teal)]';
+    }
+  };
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-xl font-bold">Positions Management ({env})</h1>
+          <h1 className="font-display text-xl font-bold">Active Positions Intelligence ({env})</h1>
           <p className="text-xs text-[var(--text-secondary)]">
-            Broker-confirmed open positions across primary and all linked sub-accounts, SL/TP amendments, and closures.
+            Continuous adaptive position supervision, broker-reconciled closures &amp; partial exits across all linked sub-accounts.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -992,7 +1014,7 @@ export function PositionsView() {
               onChange={(e) => setSubFilter(e.target.value)}
               className="px-2.5 py-1.5 text-xs font-mono rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
             >
-              <option value="ALL">All Sub-Accounts ({allOpen.length} open)</option>
+              <option value="ALL">All Sub-Accounts ({allOpen.length} active)</option>
               {subAccounts.map((sa) => (
                 <option key={sa.accountId} value={sa.accountId}>
                   {sa.accountName} ({allOpen.filter((p) => p.accountId === sa.accountId).length})
@@ -1013,150 +1035,294 @@ export function PositionsView() {
             <RefreshCw className="w-3.5 h-3.5" />
             Sync All Sub-Accounts
           </button>
-          <div className="font-mono text-sm font-semibold tabular-nums">
-            Open P&L:{' '}
-            <span className={totalUnrealized >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'}>
-              {totalUnrealized >= 0 ? '+' : ''}${totalUnrealized.toFixed(2)}
+          <div className="font-mono text-xs font-semibold tabular-nums flex items-center gap-3">
+            <span>
+              Unrealized:{' '}
+              <span className={totalUnrealized >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'}>
+                {totalUnrealized >= 0 ? '+' : ''}${totalUnrealized.toFixed(2)}
+              </span>
             </span>
+            {totalPartialRealized !== 0 && (
+              <span>
+                Partial Realized:{' '}
+                <span className={totalPartialRealized >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'}>
+                  {totalPartialRealized >= 0 ? '+' : ''}${totalPartialRealized.toFixed(2)}
+                </span>
+              </span>
+            )}
           </div>
         </div>
       </div>
 
+      {portfolioAnalysis?.topAlternative && (
+        <div className="px-4 py-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="font-mono">
+            <span className="text-[var(--text-muted)]">Top Eligible Rotation Benchmark:</span>{' '}
+            <strong className="text-[var(--accent-gold)]">
+              {portfolioAnalysis.topAlternative.epic} ({portfolioAnalysis.topAlternative.direction})
+            </strong>{' '}
+            · Est. Net {portfolioAnalysis.topAlternative.expectedNetReturnR.toFixed(2)}R
+            {' · '}Req. Margin ${portfolioAnalysis.topAlternative.marginRequired.toFixed(2)}
+          </div>
+          <span className="text-[11px] text-[var(--text-secondary)]">
+            {portfolioAnalysis.topAlternative.rationale}
+          </span>
+        </div>
+      )}
+
       <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg overflow-hidden">
-        <div className="px-4 py-3 border-b border-[var(--border-subtle)] font-display text-sm font-semibold">
-          Open Positions ({open.length})
+        <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+          <span className="font-display text-sm font-semibold">
+            Active &amp; Pending Positions ({open.length})
+          </span>
+          <span className="text-[11px] font-mono text-[var(--text-muted)]">
+            Expected holding values shown as unverified heuristic state estimates alongside MFE/MAE &amp; R-multiple
+          </span>
         </div>
         {open.length === 0 ? (
-          <div className="py-8 text-center text-xs text-[var(--text-muted)]">No open positions.</div>
+          <div className="py-8 text-center text-xs text-[var(--text-muted)]">No open or pending positions.</div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-left">
-                  <th className="py-2.5 px-3 font-medium">Deal ID</th>
-                  <th className="py-2.5 px-3 font-medium">Account</th>
-                  <th className="py-2.5 px-3 font-medium">Instrument</th>
-                  <th className="py-2.5 px-3 font-medium">Side</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Size</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Leverage</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Margin</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Entry</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Mark</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Stop / Target</th>
-                  <th className="py-2.5 px-3 font-medium text-right">P&L</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {open.map((p) => {
-                  const isEdit = editingId === p.positionId;
-                  const posInst = snapshot.instruments.find((i) => i.brokerEpic === p.brokerEpic);
-                  const posLev = p.leverageUsed ?? posInst?.spec.leverageMax ?? 200;
-                  const acctLabel = p.accountName ?? subNameMap.get(p.accountId) ?? activeAcc?.accountName ?? p.accountId;
-                  return (
-                    <tr key={p.positionId} className="border-b border-[var(--border-subtle)]/50">
-                      <td className="py-2.5 px-3 font-mono text-[11px]">{p.dealId}</td>
-                      <td className="py-2.5 px-3 font-mono text-[11px] text-[var(--text-secondary)]">
-                        {acctLabel}
-                      </td>
-                      <td className="py-2.5 px-3 font-semibold">{p.brokerEpic}</td>
-                      <td
-                        className={`py-2.5 px-3 font-mono font-semibold ${
-                          p.direction === 'BUY' ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
-                        }`}
-                      >
-                        {p.direction}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">{p.size}</td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--accent-teal)]">
-                        {posLev}:1
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                        ${p.marginUsed.toFixed(2)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">{p.entryPrice}</td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                        {p.direction === 'BUY' ? p.currentBid : p.currentAsk}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {open.map((p) => {
+              const isEdit = editingId === p.positionId;
+              const isPartial = partialId === p.positionId;
+              const posInst = snapshot.instruments.find((i) => i.brokerEpic === p.brokerEpic);
+              const posLev = p.leverageUsed ?? posInst?.spec.leverageMax ?? 200;
+              const acctLabel =
+                p.accountName ?? subNameMap.get(p.accountId) ?? activeAcc?.accountName ?? p.accountId;
+              const execPrice = p.direction === 'BUY' ? p.currentBid : p.currentAsk;
+              const evl = p.lastEvaluation;
+              const mgmtStatus = p.managementStatus ?? (p.status === 'OPEN' ? 'ACTIVE_SUPERVISION' : p.status);
+              const step = posInst?.spec.sizeIncrement || posInst?.spec.minDealSize || 0.01;
+              const halfSize = Number((Math.floor((p.size * 0.5) / step) * step).toFixed(6));
+
+              return (
+                <div key={p.positionId} className="p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+                        <span className="font-display text-sm font-bold text-[var(--text-primary)]">
+                          {p.brokerEpic}
+                        </span>
+                        <span
+                          className={`font-semibold ${
+                            p.direction === 'BUY' ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
+                          }`}
+                        >
+                          {p.direction} {p.size}
+                          {p.initialSize && p.initialSize > p.size ? ` (of ${p.initialSize})` : ''}
+                        </span>
+                        <span className="text-[var(--text-muted)]">·</span>
+                        <span className="text-[var(--accent-teal)]">{posLev}:1</span>
+                        <span className="text-[var(--text-muted)]">·</span>
+                        <span className="text-[var(--text-secondary)]">{acctLabel}</span>
+                        <span className="text-[var(--text-muted)]">·</span>
+                        <span
+                          className={`font-semibold ${
+                            mgmtStatus === 'RECONCILIATION_REQUIRED' || mgmtStatus === 'SUSPENDED_DEGRADED'
+                              ? 'text-[var(--negative)]'
+                              : mgmtStatus === 'CLOSE_PENDING' || mgmtStatus === 'PARTIAL_CLOSE_PENDING'
+                              ? 'text-[var(--warning)]'
+                              : 'text-[var(--positive)]'
+                          }`}
+                        >
+                          {mgmtStatus}
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-mono text-[var(--text-muted)]">
+                        Deal {p.dealId} · Entry {p.entryPrice} → Exec {execPrice} · Margin ${p.marginUsed.toFixed(2)}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-4">
+                      <div className="text-right font-mono tabular-nums text-xs">
+                        <div
+                          className={`text-sm font-bold ${
+                            p.unrealizedPnl >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
+                          }`}
+                        >
+                          {p.unrealizedPnl >= 0 ? '+' : ''}${p.unrealizedPnl.toFixed(2)}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          {evl ? `${evl.performance.currentRMultiple >= 0 ? '+' : ''}${evl.performance.currentRMultiple}R` : '—'}
+                          {(p.realizedPartialPnl ?? 0) !== 0
+                            ? ` · Partial ${(p.realizedPartialPnl ?? 0) >= 0 ? '+' : ''}$${(p.realizedPartialPnl ?? 0).toFixed(2)}`
+                            : ''}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
                         {isEdit ? (
-                          <div className="inline-flex gap-1">
+                          <div className="inline-flex items-center gap-1">
                             <input
                               type="number"
                               value={editSl}
                               onChange={(e) => setEditSl(e.target.value)}
                               placeholder="SL"
-                              className="w-20 px-1.5 py-0.5 bg-[var(--bg-input)] border border-[var(--border-strong)] rounded"
+                              className="w-20 px-1.5 py-1 bg-[var(--bg-input)] border border-[var(--border-strong)] rounded font-mono"
                             />
                             <input
                               type="number"
                               value={editTp}
                               onChange={(e) => setEditTp(e.target.value)}
                               placeholder="TP"
-                              className="w-20 px-1.5 py-0.5 bg-[var(--bg-input)] border border-[var(--border-strong)] rounded"
+                              className="w-20 px-1.5 py-1 bg-[var(--bg-input)] border border-[var(--border-strong)] rounded font-mono"
                             />
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const res = await runAction(
+                                  () =>
+                                    api.amendPosition(
+                                      p.positionId,
+                                      editSl ? Number(editSl) : null,
+                                      editTp ? Number(editTp) : null
+                                    ),
+                                  `Amended ${p.brokerEpic} levels`
+                                );
+                                if (res) setEditingId(null);
+                              }}
+                              className="px-2 py-1 rounded bg-[var(--accent-teal)] text-[var(--accent-gold-fg)] font-semibold"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingId(null)}
+                              className="px-2 py-1 rounded border border-[var(--border-subtle)]"
+                            >
+                              Cancel
+                            </button>
                           </div>
                         ) : (
-                          <span>
-                            {p.stopLoss ?? '—'} / {p.takeProfit ?? '—'}
-                          </span>
-                        )}
-                      </td>
-                      <td
-                        className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${
-                          p.unrealizedPnl >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
-                        }`}
-                      >
-                        {p.unrealizedPnl >= 0 ? '+' : ''}${p.unrealizedPnl.toFixed(2)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right space-x-1.5 whitespace-nowrap">
-                        {isEdit ? (
                           <button
                             type="button"
-                            onClick={async () => {
-                              const res = await runAction(
-                                () =>
-                                  api.amendPosition(
-                                    p.positionId,
-                                    editSl ? Number(editSl) : null,
-                                    editTp ? Number(editTp) : null
-                                  ),
-                                `Amended ${p.brokerEpic} levels`
-                              );
-                              if (res) {
-                                setEditingId(null);
-                              }
-                            }}
-                            className="px-2 py-1 rounded bg-[var(--accent-teal)] text-[var(--accent-gold-fg)] font-semibold"
-                          >
-                            Save
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
+                            disabled={p.status !== 'OPEN'}
                             onClick={() => {
                               setEditingId(p.positionId);
                               setEditSl(p.stopLoss ? String(p.stopLoss) : '');
                               setEditTp(p.takeProfit ? String(p.takeProfit) : '');
                             }}
-                            className="px-2 py-1 rounded border border-[var(--border-subtle)]"
+                            className="px-2.5 py-1 rounded border border-[var(--border-subtle)] disabled:opacity-40"
                           >
-                            Amend
+                            Amend SL/TP
                           </button>
                         )}
+
+                        {isPartial ? (
+                          <div className="inline-flex items-center gap-1">
+                            <input
+                              type="number"
+                              step={step}
+                              value={partialSizeInput}
+                              onChange={(e) => setPartialSizeInput(e.target.value)}
+                              placeholder="Qty"
+                              className="w-20 px-1.5 py-1 bg-[var(--bg-input)] border border-[var(--border-strong)] rounded font-mono"
+                            />
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const qty = Number(partialSizeInput);
+                                if (!Number.isFinite(qty) || qty <= 0) return;
+                                const res = await runAction(
+                                  () =>
+                                    api.partialClosePosition(
+                                      p.positionId,
+                                      qty,
+                                      undefined,
+                                      `Manual partial close ${qty} ${p.brokerEpic}`
+                                    ),
+                                  `Partially closed ${qty} ${p.brokerEpic}`
+                                );
+                                if (res) setPartialId(null);
+                              }}
+                              className="px-2 py-1 rounded bg-[var(--accent-gold)] text-[var(--accent-gold-fg)] font-semibold"
+                            >
+                              Confirm Partial
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPartialId(null)}
+                              className="px-2 py-1 rounded border border-[var(--border-subtle)]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={p.status !== 'OPEN' || halfSize < (posInst?.spec.minDealSize ?? 0.01)}
+                            onClick={() => {
+                              setPartialId(p.positionId);
+                              setPartialSizeInput(String(halfSize));
+                            }}
+                            className="px-2.5 py-1 rounded border border-[var(--accent-gold)]/50 text-[var(--accent-gold)] hover:bg-[var(--accent-gold)]/10 disabled:opacity-40"
+                          >
+                            Partial Close
+                          </button>
+                        )}
+
                         <button
                           type="button"
-                          onClick={() => runAction(() => api.closePosition(p.positionId), `Closed ${p.brokerEpic}`)}
-                          className="px-2 py-1 rounded border border-[var(--negative)]/50 text-[var(--negative)] hover:bg-[var(--negative)]/10"
+                          onClick={() => runAction(() => api.closePosition(p.positionId), `Close requested for ${p.brokerEpic}`)}
+                          className="px-2.5 py-1 rounded border border-[var(--negative)]/50 text-[var(--negative)] hover:bg-[var(--negative)]/10"
                         >
                           Close
                         </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Multi-Dimensional Intelligence Row */}
+                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-[11px] font-mono tabular-nums bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded p-2.5">
+                    <div>
+                      <div className="text-[10px] text-[var(--text-muted)]">Stop / Target</div>
+                      <div className="font-semibold">
+                        {p.stopLoss ?? '—'} / {p.takeProfit ?? '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[var(--text-muted)]">Rem. Reward / MFE</div>
+                      <div className="font-semibold">
+                        {evl?.performance.remainingRewardR !== null && evl?.performance.remainingRewardR !== undefined
+                          ? `${evl.performance.remainingRewardR}R`
+                          : '—'}{' '}
+                        · MFE +{p.mfeR ?? 0}R / MAE -{p.maeR ?? 0}R
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[var(--text-muted)]">Market Regime</div>
+                      <div className="font-semibold text-[var(--accent-teal)]">
+                        {evl?.priceAction.regime ?? 'MONITORING'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[var(--text-muted)]">ATIE Decision</div>
+                      <div className={`font-semibold ${decisionColor(evl?.action)}`}>
+                        {evl?.action ?? 'PENDING_SWEEP'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[var(--text-muted)]">EV_hold (Est.)</div>
+                      <div className="font-semibold">
+                        {evl ? `${evl.expectedValue.evHoldR >= 0 ? '+' : ''}${evl.expectedValue.evHoldR}R` : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[var(--text-muted)]">Next Protective Action</div>
+                      <div className="truncate" title={evl?.nextProtectiveAction ?? 'Run supervision scan'}>
+                        {evl?.nextProtectiveAction ?? 'Run supervision scan'}
+                      </div>
+                    </div>
+                  </div>
+                  {evl?.rationale && (
+                    <div className="text-[11px] text-[var(--text-secondary)]">
+                      <span className="font-mono text-[var(--text-muted)]">ATIE Rationale:</span> {evl.rationale}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -1176,7 +1342,7 @@ export function PositionsView() {
                   <th className="py-2 px-3 font-medium text-right">Size</th>
                   <th className="py-2 px-3 font-medium text-right">Entry</th>
                   <th className="py-2 px-3 font-medium text-right">Close</th>
-                  <th className="py-2 px-3 font-medium text-right">Realized P&L</th>
+                  <th className="py-2 px-3 font-medium text-right">Realized P&amp;L</th>
                 </tr>
               </thead>
               <tbody>
@@ -1210,10 +1376,10 @@ export function PositionsView() {
           <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="font-display text-sm font-semibold">
-                Active Position Supervision Engine
+                Adaptive Position Supervision Engine
               </div>
               <div className="text-[11px] text-[var(--text-secondary)]">
-                Continuous monitoring of R-multiple breakeven/trailing SL protection, spread/ATR widening, volatility spikes, margin pressure, and stale quotes.
+                Remains active even when new entries are disabled. Enforces monotonic SL ratchets, early exits, partial exits, structural invalidation &amp; opportunity rotation.
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -1258,6 +1424,25 @@ export function PositionsView() {
               <button
                 type="button"
                 onClick={() =>
+                  runAction(
+                    () =>
+                      api.updateSupervisionConfig({
+                        autoExecuteAdaptiveExits: !(snapshot.positionSupervisionConfig!.autoExecuteAdaptiveExits ?? true),
+                      }),
+                    `Auto Adaptive Exits ${snapshot.positionSupervisionConfig!.autoExecuteAdaptiveExits !== false ? 'disabled' : 'enabled'}`
+                  )
+                }
+                className={`px-2.5 py-1.5 rounded border font-mono font-semibold ${
+                  snapshot.positionSupervisionConfig.autoExecuteAdaptiveExits !== false
+                    ? 'border-[var(--accent-teal)] text-[var(--accent-teal)] bg-[var(--accent-teal)]/10'
+                    : 'border-[var(--border-subtle)] text-[var(--text-muted)]'
+                }`}
+              >
+                {snapshot.positionSupervisionConfig.autoExecuteAdaptiveExits !== false ? 'Auto-Exits: ON' : 'Auto-Exits: OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
                   runAction(() => api.runSupervisionSweep(), 'Ran active position supervision scan')
                 }
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-[var(--accent-teal)] text-[var(--accent-gold-fg)] font-semibold"
@@ -1269,11 +1454,12 @@ export function PositionsView() {
           </div>
 
           <div className="px-4 py-2.5 bg-[var(--bg-surface-elevated)] border-b border-[var(--border-subtle)] flex flex-wrap gap-4 text-[11px] font-mono text-[var(--text-secondary)]">
-            <span>Breakeven Trigger: {snapshot.positionSupervisionConfig.breakevenTriggerR}R</span>
-            <span>Trailing Trigger: {snapshot.positionSupervisionConfig.trailingTriggerR}R</span>
-            <span>Trail Offset: {snapshot.positionSupervisionConfig.trailingDistanceR}R</span>
+            <span>Breakeven: {snapshot.positionSupervisionConfig.breakevenTriggerR}R</span>
+            <span>Trailing: {snapshot.positionSupervisionConfig.trailingTriggerR}R</span>
+            <span>Trail Dist: {snapshot.positionSupervisionConfig.trailingDistanceR}R</span>
+            <span>Partial Trigger: {snapshot.positionSupervisionConfig.partialCloseTriggerR ?? 1.1}R ({((snapshot.positionSupervisionConfig.partialCloseFraction ?? 0.5) * 100).toFixed(0)}%)</span>
             <span>Spread/ATR Warn: {snapshot.positionSupervisionConfig.maxSpreadToAtrWarningPct}%</span>
-            <span>Vol Spike Mult: {snapshot.positionSupervisionConfig.volatilitySpikeMultiplier}x</span>
+            <span>Vol Spike: {snapshot.positionSupervisionConfig.volatilitySpikeMultiplier}x</span>
           </div>
 
           <div className="overflow-x-auto max-h-64">
@@ -1284,7 +1470,7 @@ export function PositionsView() {
                   <th className="py-2 px-3 font-medium">Instrument</th>
                   <th className="py-2 px-3 font-medium">Action / Status</th>
                   <th className="py-2 px-3 font-medium text-right">SL Transition</th>
-                  <th className="py-2 px-3 font-medium text-right">R / Vol / Spread</th>
+                  <th className="py-2 px-3 font-medium text-right">R / EV_est / Vol</th>
                   <th className="py-2 px-3 font-medium">Rationale</th>
                 </tr>
               </thead>
@@ -1292,11 +1478,11 @@ export function PositionsView() {
                 {(snapshot.positionSupervisionEvents ?? []).length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-6 text-center text-[var(--text-muted)]">
-                      No supervision events logged yet. Click "Run Supervision Scan Now" or stream open positions.
+                      No supervision events logged yet. Click &quot;Run Supervision Scan Now&quot; or stream open positions.
                     </td>
                   </tr>
                 ) : (
-                  (snapshot.positionSupervisionEvents ?? []).slice(0, 20).map((ev) => (
+                  (snapshot.positionSupervisionEvents ?? []).slice(0, 25).map((ev) => (
                     <tr key={ev.eventId} className="border-b border-[var(--border-subtle)]/50">
                       <td className="py-2 px-3 font-mono text-[11px] whitespace-nowrap">
                         {new Date(ev.timestamp).toLocaleTimeString()}
@@ -1320,7 +1506,7 @@ export function PositionsView() {
                         {ev.previousStopLoss ?? '—'} → {ev.newStopLoss ?? '—'}
                       </td>
                       <td className="py-2 px-3 text-right font-mono tabular-nums text-[11px]">
-                        {ev.currentRMultiple}R · {ev.volatilityRatio}x · {ev.spreadToAtrPct}%
+                        {ev.currentRMultiple}R · {ev.evHoldR !== undefined ? `${ev.evHoldR}R` : '—'} · {ev.volatilityRatio}x
                       </td>
                       <td className="py-2 px-3 text-[var(--text-secondary)]">{ev.rationale}</td>
                     </tr>
@@ -1343,6 +1529,8 @@ export function PortfolioView() {
   const activeAcc = snapshot.accounts.find((a) => a.environment === env);
   const subAccounts = activeAcc?.subAccounts ?? [];
   const alloc = snapshot.capitalAllocation;
+  const cap = snapshot.capitalIntelligence;
+  const ledger = snapshot.financialLedger ?? [];
   const totalSubEquity =
     subAccounts.length > 0
       ? subAccounts.reduce((sum, sa) => sum + (sa.equity ?? sa.balance + sa.profitLoss), 0)
@@ -1352,13 +1540,15 @@ export function PortfolioView() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-xl font-bold">Portfolio & Capital Overview</h1>
+          <h1 className="font-display text-xl font-bold">
+            Portfolio, Capital &amp; Daily Performance Intelligence
+          </h1>
           <p className="text-xs text-[var(--text-secondary)]">
-            Broker-confirmed equity across active and all linked Capital.com sub-accounts ({env} combined:{' '}
+            Broker-authoritative equity across {env} primary &amp; linked Capital.com sub-accounts (combined:{' '}
             <span className="font-mono font-semibold text-[var(--text-primary)]">
               ${totalSubEquity.toLocaleString('en-US', { minimumFractionDigits: 2 })}
             </span>
-            ).
+            ){cap ? ` · Reporting TZ: ${cap.reportingTimezone} (${cap.todayDateKey})` : ''}.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1403,41 +1593,336 @@ export function PortfolioView() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4">
-          <div className="text-xs text-[var(--text-secondary)]">
-            Active Balance ({activeAcc?.accountName ?? env})
+      {/* Primary Account & Capital KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3.5">
+          <div className="text-[11px] text-[var(--text-secondary)]">
+            Balance ({activeAcc?.accountName ?? env})
           </div>
-          <div className="mt-1 font-mono text-2xl font-bold tabular-nums">
-            ${(activeAcc?.balance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
-          </div>
-        </div>
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4">
-          <div className="text-xs text-[var(--text-secondary)]">
-            Active Equity {subAccounts.length > 1 ? `· ${subAccounts.length} Linked` : ''}
-          </div>
-          <div className="mt-1 font-mono text-2xl font-bold tabular-nums">
-            ${(activeAcc?.equity ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+          <div className="mt-1 font-mono text-xl font-bold tabular-nums">
+            ${(cap?.balance ?? activeAcc?.balance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
           </div>
         </div>
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4">
-          <div className="text-xs text-[var(--text-secondary)]">Available Margin</div>
-          <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-[var(--positive)]">
-            ${(activeAcc?.availableMargin ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3.5">
+          <div className="text-[11px] text-[var(--text-secondary)]">
+            Equity {subAccounts.length > 1 ? `· ${subAccounts.length} Linked` : ''}
+          </div>
+          <div className="mt-1 font-mono text-xl font-bold tabular-nums">
+            ${(cap?.equity ?? activeAcc?.equity ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
           </div>
         </div>
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4">
-          <div className="text-xs text-[var(--text-secondary)]">Used Margin</div>
-          <div className="mt-1 font-mono text-2xl font-bold tabular-nums">
-            ${(activeAcc?.usedMargin ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3.5">
+          <div className="text-[11px] text-[var(--text-secondary)]">Available Funds / Free</div>
+          <div className="mt-1 font-mono text-xl font-bold tabular-nums text-[var(--positive)]">
+            ${(cap?.availableFunds ?? activeAcc?.availableMargin ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+          </div>
+        </div>
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3.5">
+          <div className="text-[11px] text-[var(--text-secondary)]">Used Margin / Util</div>
+          <div className="mt-1 font-mono text-xl font-bold tabular-nums">
+            ${(cap?.usedMargin ?? activeAcc?.usedMargin ?? 0).toFixed(2)}
+            <span className="text-xs font-normal text-[var(--text-muted)] ml-1.5">
+              ({cap?.marginUtilizationPct ?? 0}%)
+            </span>
+          </div>
+        </div>
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3.5">
+          <div className="text-[11px] text-[var(--text-secondary)]">Unrealized P&amp;L</div>
+          <div
+            className={`mt-1 font-mono text-xl font-bold tabular-nums ${
+              (cap?.unrealizedPnl ?? activeAcc?.unrealizedPnl ?? 0) >= 0
+                ? 'text-[var(--positive)]'
+                : 'text-[var(--negative)]'
+            }`}
+          >
+            {(cap?.unrealizedPnl ?? 0) >= 0 ? '+' : ''}${(cap?.unrealizedPnl ?? 0).toFixed(2)}
+          </div>
+        </div>
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-3.5">
+          <div className="text-[11px] text-[var(--text-secondary)]">Peak / Drawdown</div>
+          <div className="mt-1 font-mono text-xl font-bold tabular-nums text-[var(--warning)]">
+            -{cap?.currentDrawdownPct ?? 0}%
+            <span className="text-xs font-normal text-[var(--text-muted)] ml-1.5">
+              (Pk ${(cap?.peakEquity ?? 0).toFixed(2)})
+            </span>
           </div>
         </div>
       </div>
 
+      {/* Daily Performance vs Cumulative & Adaptive Capital Intelligence */}
+      {cap && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4 space-y-3">
+            <div className="flex items-center justify-between pb-2 border-b border-[var(--border-subtle)]">
+              <h2 className="font-display text-sm font-semibold">
+                Daily Performance ({cap.todayDateKey} · {cap.reportingTimezone})
+              </h2>
+              <span
+                className={`font-mono text-xs font-bold ${
+                  cap.daily.netRealizedPnl >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
+                }`}
+              >
+                Net: {cap.daily.netRealizedPnl >= 0 ? '+' : ''}${cap.daily.netRealizedPnl.toFixed(2)} (
+                {cap.daily.dailyProfitPct > 0
+                  ? `+${cap.daily.dailyProfitPct}%`
+                  : cap.daily.dailyLossPct > 0
+                  ? `-${cap.daily.dailyLossPct}%`
+                  : '0.00%'}
+                )
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono tabular-nums">
+              <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <div className="text-[10px] text-[var(--text-muted)]">Realized Profit</div>
+                <div className="font-semibold text-[var(--positive)] mt-0.5">
+                  +${cap.daily.realizedProfit.toFixed(2)}
+                </div>
+              </div>
+              <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <div className="text-[10px] text-[var(--text-muted)]">Realized Losses</div>
+                <div className="font-semibold text-[var(--negative)] mt-0.5">
+                  -${Math.abs(cap.daily.realizedLoss).toFixed(2)}
+                </div>
+              </div>
+              <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <div className="text-[10px] text-[var(--text-muted)]">Comm / Financing</div>
+                <div className="font-semibold mt-0.5">
+                  ${(cap.daily.commissions + cap.daily.financingFees).toFixed(2)}
+                </div>
+              </div>
+              <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <div className="text-[10px] text-[var(--text-muted)]">Intraday High / DD</div>
+                <div className="font-semibold mt-0.5">
+                  ${cap.daily.highestEquityToday.toFixed(2)} / -{cap.daily.intradayDrawdownPct}%
+                </div>
+              </div>
+            </div>
+            <div className="text-[11px] font-mono text-[var(--text-secondary)] flex flex-wrap justify-between gap-2 pt-1">
+              <span>Opened today: {cap.daily.positionsOpened}</span>
+              <span>Closed legs: {cap.daily.positionsClosed}</span>
+              <span>
+                Wins / Losses: <strong className="text-[var(--positive)]">{cap.daily.winningCloses}</strong> /{' '}
+                <strong className="text-[var(--negative)]">{cap.daily.losingCloses}</strong>
+              </span>
+            </div>
+          </div>
+
+          <div className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4 space-y-3">
+            <div className="flex items-center justify-between pb-2 border-b border-[var(--border-subtle)]">
+              <h2 className="font-display text-sm font-semibold">
+                Cumulative Return &amp; Adaptive Compounding
+              </h2>
+              <span
+                className={`px-2 py-0.5 rounded font-mono text-[11px] font-bold ${
+                  cap.allocationAdvice.posture === 'EXPAND_WITHIN_CEILING' ||
+                  cap.allocationAdvice.posture === 'BALANCED_COMPOUNDING'
+                    ? 'bg-[var(--positive)]/15 text-[var(--positive)]'
+                    : 'bg-[var(--warning)]/15 text-[var(--warning)]'
+                }`}
+              >
+                {cap.allocationAdvice.posture}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono tabular-nums">
+              <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <div className="text-[10px] text-[var(--text-muted)]">Cumulative Net P&amp;L</div>
+                <div
+                  className={`font-semibold mt-0.5 ${
+                    cap.cumulative.totalNetRealizedPnl >= 0
+                      ? 'text-[var(--positive)]'
+                      : 'text-[var(--negative)]'
+                  }`}
+                >
+                  {cap.cumulative.totalNetRealizedPnl >= 0 ? '+' : ''}$
+                  {cap.cumulative.totalNetRealizedPnl.toFixed(2)}
+                </div>
+              </div>
+              <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <div className="text-[10px] text-[var(--text-muted)]">Time-Weighted (TWR)</div>
+                <div className="font-semibold mt-0.5 text-[var(--accent-teal)]">
+                  {cap.cumulative.timeWeightedReturnPct >= 0 ? '+' : ''}
+                  {cap.cumulative.timeWeightedReturnPct}%
+                </div>
+              </div>
+              <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <div className="text-[10px] text-[var(--text-muted)]">Monthly / Quarterly</div>
+                <div className="font-semibold mt-0.5">
+                  ${cap.cumulative.monthlyNetRealizedPnl.toFixed(2)} / $
+                  {cap.cumulative.quarterlyNetRealizedPnl.toFixed(2)}
+                </div>
+              </div>
+              <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <div className="text-[10px] text-[var(--text-muted)]">Deposits / Withdrawals</div>
+                <div className="font-semibold mt-0.5">
+                  +${cap.cumulative.totalDeposits.toFixed(0)} / -$
+                  {cap.cumulative.totalWithdrawals.toFixed(0)}
+                </div>
+              </div>
+            </div>
+            <div className="text-[11px] text-[var(--text-secondary)]">
+              <strong className="text-[var(--text-primary)]">
+                {cap.allocationAdvice.recommendedAction}
+              </strong>{' '}
+              (Risk cap {cap.allocationAdvice.effectiveRiskPerTradeCeilingPct}%):{' '}
+              {cap.allocationAdvice.rationale}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {cap?.portfolioRisk && cap.portfolioRisk.positionCount > 0 && (
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-subtle)]">
+            <h2 className="font-display text-sm font-semibold">
+              Timestamp-Aligned Portfolio VaR &amp; Expected Shortfall (CVaR)
+            </h2>
+            <span className="font-mono text-[11px] text-[var(--text-muted)]">
+              Aligned bars: {cap.portfolioRisk.alignedTimestampsCount} ·{' '}
+              {cap.portfolioRisk.fallbackAssumptionUsed ? 'Fallback Proxy Volatility' : 'Empirical Covariance'}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs font-mono tabular-nums">
+            <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+              <div className="text-[10px] text-[var(--text-muted)]">Hist. VaR (95%)</div>
+              <div className="font-semibold text-[var(--warning)] mt-0.5">
+                ${cap.portfolioRisk.historicalVar95.toFixed(2)}
+              </div>
+            </div>
+            <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+              <div className="text-[10px] text-[var(--text-muted)]">Parametric VaR (95%)</div>
+              <div className="font-semibold mt-0.5">
+                ${cap.portfolioRisk.parametricVar95.toFixed(2)}
+              </div>
+            </div>
+            <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+              <div className="text-[10px] text-[var(--text-muted)]">Expected Shortfall (95%)</div>
+              <div className="font-semibold text-[var(--negative)] mt-0.5">
+                ${cap.portfolioRisk.expectedShortfall95.toFixed(2)}
+              </div>
+            </div>
+            <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+              <div className="text-[10px] text-[var(--text-muted)]">Expected Shortfall (99%)</div>
+              <div className="font-semibold text-[var(--negative)] mt-0.5">
+                ${cap.portfolioRisk.expectedShortfall99.toFixed(2)}
+              </div>
+            </div>
+            <div className="p-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+              <div className="text-[10px] text-[var(--text-muted)]">Diversification Benefit</div>
+              <div className="font-semibold text-[var(--positive)] mt-0.5">
+                ${cap.portfolioRisk.diversificationBenefitCash.toFixed(2)}
+              </div>
+            </div>
+          </div>
+          <div className="text-[11px] text-[var(--text-secondary)]">
+            {cap.portfolioRisk.disclosure}
+          </div>
+        </div>
+      )}
+
+      {/* Attribution & Small-Account Feasibility */}
+      {cap && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4 space-y-3 overflow-x-auto">
+            <div className="flex items-center justify-between pb-2 border-b border-[var(--border-subtle)]">
+              <h2 className="font-display text-sm font-semibold">
+                Performance Attribution (Manual vs Automated &amp; Instruments)
+              </h2>
+              <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                Manual: ${cap.byOrigin.manual.netRealizedPnl.toFixed(2)} · Auto: $
+                {cap.byOrigin.automated.netRealizedPnl.toFixed(2)}
+              </span>
+            </div>
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] text-left">
+                  <th className="py-1.5 pr-2 font-medium">Instrument</th>
+                  <th className="py-1.5 px-2 font-medium text-right">Legs</th>
+                  <th className="py-1.5 px-2 font-medium text-right">Win/Loss</th>
+                  <th className="py-1.5 px-2 font-medium text-right">Net Realized</th>
+                  <th className="py-1.5 pl-2 font-medium text-right">Open UPL</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cap.byInstrument.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-4 text-center text-[var(--text-muted)]">
+                      No reconciled instrument cash-flows recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  cap.byInstrument.slice(0, 10).map((row) => (
+                    <tr key={row.instrument} className="border-b border-[var(--border-subtle)]/50">
+                      <td className="py-1.5 pr-2 font-mono font-semibold">{row.instrument}</td>
+                      <td className="py-1.5 px-2 text-right font-mono">{row.trades}</td>
+                      <td className="py-1.5 px-2 text-right font-mono">
+                        {row.wins}/{row.losses}
+                      </td>
+                      <td
+                        className={`py-1.5 px-2 text-right font-mono font-semibold ${
+                          row.netRealizedPnl >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
+                        }`}
+                      >
+                        {row.netRealizedPnl >= 0 ? '+' : ''}${row.netRealizedPnl.toFixed(2)}
+                      </td>
+                      <td className="py-1.5 pl-2 text-right font-mono">
+                        ${row.openUnrealizedPnl.toFixed(2)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4 space-y-3 overflow-x-auto">
+            <div className="flex items-center justify-between pb-2 border-b border-[var(--border-subtle)]">
+              <h2 className="font-display text-sm font-semibold">
+                Small-Account (~$1+) Broker Dealing Feasibility
+              </h2>
+              <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                Avail: ${cap.availableFunds.toFixed(2)} · Never rounds risk up
+              </span>
+            </div>
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] text-left">
+                  <th className="py-1.5 pr-2 font-medium">CFD</th>
+                  <th className="py-1.5 px-2 font-medium text-right">Min Deal</th>
+                  <th className="py-1.5 px-2 font-medium text-right">Min Margin</th>
+                  <th className="py-1.5 px-2 font-medium text-right">Min Cap Req</th>
+                  <th className="py-1.5 pl-2 font-medium text-right">Feasible</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cap.smallAccountFeasibility.slice(0, 8).map((item) => (
+                  <tr key={item.epic} className="border-b border-[var(--border-subtle)]/50" title={item.reason}>
+                    <td className="py-1.5 pr-2 font-mono font-semibold">{item.epic}</td>
+                    <td className="py-1.5 px-2 text-right font-mono">{item.minDealSize}</td>
+                    <td className="py-1.5 px-2 text-right font-mono">${item.minMarginRequired.toFixed(2)}</td>
+                    <td className="py-1.5 px-2 text-right font-mono">${item.minAccountCapitalRequired.toFixed(2)}</td>
+                    <td className="py-1.5 pl-2 text-right font-mono font-bold">
+                      <span
+                        className={
+                          item.feasibleForAvailableMargin
+                            ? 'text-[var(--positive)]'
+                            : 'text-[var(--warning)]'
+                        }
+                      >
+                        {item.feasibleForAvailableMargin ? 'YES' : 'NO'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-7 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-4 overflow-x-auto">
           <h2 className="font-display text-sm font-semibold pb-3 border-b border-[var(--border-subtle)]">
-            Synchronized Primary & Linked Sub-Accounts (Capital.com)
+            Synchronized Primary &amp; Linked Sub-Accounts (Capital.com)
           </h2>
           <table className="w-full text-xs mt-2">
             <thead>
@@ -1572,6 +2057,66 @@ export function PortfolioView() {
               </div>
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* Persistent Idempotent Financial Ledger */}
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg overflow-hidden">
+        <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
+          <h2 className="font-display text-sm font-semibold">
+            Idempotent Broker Financial Ledger ({ledger.length} entries)
+          </h2>
+          <span className="font-mono text-[11px] text-[var(--text-muted)]">
+            Deduplicated by broker deal + event type
+          </span>
+        </div>
+        <div className="overflow-x-auto max-h-60">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-[var(--text-muted)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-left">
+                <th className="py-2 px-3 font-medium">Time</th>
+                <th className="py-2 px-3 font-medium">Type</th>
+                <th className="py-2 px-3 font-medium">Instrument / Deal</th>
+                <th className="py-2 px-3 font-medium text-right">Qty</th>
+                <th className="py-2 px-3 font-medium text-right">Net Cash Impact</th>
+                <th className="py-2 px-3 font-medium">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ledger.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-5 text-center text-[var(--text-muted)]">
+                    No ledger cash-flow events yet. Reconciled partial closes, closed trades, deposits, and financing fees appear here automatically.
+                  </td>
+                </tr>
+              ) : (
+                ledger.slice(0, 25).map((ev) => (
+                  <tr key={ev.entryId} className="border-b border-[var(--border-subtle)]/50">
+                    <td className="py-2 px-3 font-mono text-[11px] whitespace-nowrap">
+                      {new Date(ev.executionTimestamp).toLocaleString()}
+                    </td>
+                    <td className="py-2 px-3 font-mono text-[11px] font-semibold">
+                      {ev.cashFlowType}
+                    </td>
+                    <td className="py-2 px-3 font-mono text-[11px]">
+                      {ev.instrument} · {ev.brokerDealId}
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono">{ev.executedQty}</td>
+                    <td
+                      className={`py-2 px-3 text-right font-mono font-semibold ${
+                        ev.realizedPnl >= 0 ? 'text-[var(--positive)]' : 'text-[var(--negative)]'
+                      }`}
+                    >
+                      {ev.realizedPnl >= 0 ? '+' : ''}${ev.realizedPnl.toFixed(2)}
+                    </td>
+                    <td className="py-2 px-3 font-mono text-[10px] text-[var(--text-muted)]">
+                      {ev.accountingStatus}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

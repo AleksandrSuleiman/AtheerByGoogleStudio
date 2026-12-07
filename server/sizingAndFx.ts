@@ -99,3 +99,89 @@ export function resolveInstrumentLeverage(
     effectiveMarginFactor,
   };
 }
+
+export interface FixedFractionalSizingResult {
+  requestedRiskPct: number;
+  maxRiskCash: number;
+  stopDistance: number;
+  quoteToAccountRate: number;
+  riskPerUnitCash: number;
+  rawSize: number;
+  flooredSize: number;
+  belowMinDealSize: boolean;
+  minDealSize: number;
+  actualWorstCaseRiskCash: number;
+  actualWorstCaseRiskPct: number;
+  initialMarginCash: number;
+  effectiveLeverage: number;
+  withinAvailableMargin: boolean;
+}
+
+/**
+ * Computes fixed-fractional risk position size using decimal-safe arithmetic.
+ * Never rounds a risk-limited quantity upward to meet broker minDealSize.
+ */
+export function computeFixedFractionalSizing(params: {
+  equity: number;
+  availableMargin: number;
+  riskPct: number;
+  entryPrice: number;
+  stopPrice: number;
+  instrument: Pick<Instrument, 'spec' | 'quoteCurrency'>;
+  accountCurrency: string;
+  quotes: Record<string, MarketQuote>;
+  leverageMargin?: LeverageMarginConfig | null;
+  includeSpreadCost?: boolean;
+  spreadPrice?: number;
+}): FixedFractionalSizingResult {
+  const equity = Math.max(0, params.equity);
+  const riskPct = Math.max(0, params.riskPct);
+  const maxRiskCash = Math.round((equity * (riskPct / 100) + Number.EPSILON) * 100) / 100;
+  const stopDistance = Math.abs(params.entryPrice - params.stopPrice);
+  const contractSize = Math.max(0.000001, params.instrument.spec.contractSize || 1);
+  const fx = getQuoteToAccountRate(
+    params.instrument.quoteCurrency || 'USD',
+    params.accountCurrency || 'USD',
+    params.quotes
+  );
+  const spreadAllowancePerUnit =
+    params.includeSpreadCost && (params.spreadPrice ?? 0) > 0
+      ? (params.spreadPrice ?? 0) * contractSize * fx
+      : 0;
+  const riskPerUnitCash = stopDistance * contractSize * fx + spreadAllowancePerUnit;
+  const rawSize = riskPerUnitCash > 0 ? maxRiskCash / riskPerUnitCash : 0;
+  const step = Math.max(
+    0.000001,
+    params.instrument.spec.sizeIncrement || params.instrument.spec.minDealSize || 0.01
+  );
+  const minDealSize = Math.max(0.000001, params.instrument.spec.minDealSize || 0.01);
+  const flooredSize = floorToDealStep(rawSize, step, params.instrument.spec.maxDealSize);
+  const belowMinDealSize = flooredSize < minDealSize;
+
+  const lev = resolveInstrumentLeverage(params.instrument, params.leverageMargin);
+  const notional = params.entryPrice * flooredSize * contractSize * fx;
+  const initialMarginCash =
+    Math.round((notional * lev.effectiveMarginFactor + Number.EPSILON) * 100) / 100;
+  const actualWorstCaseRiskCash =
+    Math.round((flooredSize * riskPerUnitCash + Number.EPSILON) * 100) / 100;
+  const actualWorstCaseRiskPct =
+    equity > 0 ? Math.round(((actualWorstCaseRiskCash / equity) * 100 + Number.EPSILON) * 1000) / 1000 : 0;
+
+  return {
+    requestedRiskPct: riskPct,
+    maxRiskCash,
+    stopDistance,
+    quoteToAccountRate: fx,
+    riskPerUnitCash,
+    rawSize,
+    flooredSize,
+    belowMinDealSize,
+    minDealSize,
+    actualWorstCaseRiskCash,
+    actualWorstCaseRiskPct,
+    initialMarginCash,
+    effectiveLeverage: lev.effectiveLeverage,
+    withinAvailableMargin: initialMarginCash <= params.availableMargin,
+  };
+}
+

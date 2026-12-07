@@ -1,5 +1,6 @@
 import crypto from 'crypto';
-import { floorToDealStep } from './sizingAndFx.ts';
+import { validateCandles } from './marketFeed.ts';
+import { floorToDealStep, getQuoteToAccountRate } from './sizingAndFx.ts';
 import type {
   BacktestResult,
   BacktestTrade,
@@ -13,6 +14,9 @@ import type {
   MonteCarloSummary,
   OrderDirection,
   ParameterSensitivityPoint,
+  PortfolioRiskAnalytics,
+  PortfolioRiskMatrixEntry,
+  Position,
   ProbabilityCalibrationMetrics,
   RegimePerformanceSlice,
   SignalItem,
@@ -53,7 +57,7 @@ export function computeEMA(values: number[], period: number): (number | null)[] 
 
 export function computeATR(candles: Candle[], period: number): (number | null)[] {
   const result: (number | null)[] = new Array(candles.length).fill(null);
-  if (candles.length <= period || period < 1) return result;
+  if (candles.length < period || period < 1) return result;
   const trs: number[] = [];
   for (let i = 0; i < candles.length; i++) {
     const c = candles[i];
@@ -92,6 +96,33 @@ export function computeStdDev(values: number[], period: number): (number | null)
       sq += d * d;
     }
     return Math.sqrt(sq / period);
+  });
+}
+
+export interface BollingerBandPoint {
+  middle: number | null;
+  upper: number | null;
+  lower: number | null;
+  bandwidthPct: number | null;
+}
+
+export function computeBollingerBands(
+  values: number[],
+  period = 20,
+  stdDevMult = 2
+): BollingerBandPoint[] {
+  const middleArr = computeSMA(values, period);
+  const stdArr = computeStdDev(values, period);
+  return values.map((_, idx) => {
+    const m = middleArr[idx];
+    const sd = stdArr[idx];
+    if (m === null || sd === null) {
+      return { middle: null, upper: null, lower: null, bandwidthPct: null };
+    }
+    const upper = m + stdDevMult * sd;
+    const lower = m - stdDevMult * sd;
+    const bandwidthPct = m > 0 ? ((upper - lower) / m) * 100 : null;
+    return { middle: m, upper, lower, bandwidthPct };
   });
 }
 
@@ -751,17 +782,22 @@ export function computeProbabilityCalibration(
   trades: BacktestTrade[],
   inSampleBaselineWinProb?: number
 ): ProbabilityCalibrationMetrics {
+  // Strictly isolate out-of-sample trades: NEVER reuse IN_SAMPLE training observations.
   const oosTrades = trades.filter((t) => t.split === 'OUT_OF_SAMPLE');
-  const sample = oosTrades.length >= 4 ? oosTrades : trades;
 
-  if (sample.length === 0) {
+  if (oosTrades.length < 6) {
+    const oosWinRatePct =
+      oosTrades.length > 0
+        ? Number(((oosTrades.filter((t) => t.netPnl > 0).length / oosTrades.length) * 100).toFixed(1))
+        : 0;
     return {
       brierScore: 1,
       expectedCalibrationError: 1,
-      sampleSize: 0,
-      outOfSampleWinRatePct: 0,
+      sampleSize: oosTrades.length,
+      outOfSampleWinRatePct: oosWinRatePct,
       buckets: [],
       calibrationQuality: 'INSUFFICIENT_SAMPLE',
+      disclosure: `Insufficient independent out-of-sample observations (${oosTrades.length}/6 required). Training trades are never reused and heuristic values are not verified predictive probabilities.`,
     };
   }
 
@@ -770,17 +806,16 @@ export function computeProbabilityCalibration(
     inSampleBaselineWinProb ??
     (isTrades.length > 0
       ? Math.min(0.85, Math.max(0.2, isTrades.filter((t) => t.netPnl > 0).length / isTrades.length))
-      : 0.52);
+      : 0.5);
 
   // Assign deterministic prior probability estimates (never peeking at trade outcome)
-  const scored = sample.map((t, idx) => {
+  const scored = oosTrades.map((t, idx) => {
     const regimeBoost =
       t.regime === 'TRENDING_UP' || t.regime === 'TRENDING_DOWN' || t.regime === 'BREAKOUT'
         ? 0.05
         : t.regime === 'TRANSITIONAL_UNCERTAIN'
           ? -0.07
           : 0;
-    // Slight deterministic variation across buckets based solely on entry regime & bar cadence
     const jitter = ((idx % 5) - 2) * 0.03;
     const predProb = Math.min(0.9, Math.max(0.15, baselineProb + regimeBoost + jitter));
     const outcome = t.netPnl > 0 ? 1 : 0;
@@ -823,12 +858,10 @@ export function computeProbabilityCalibration(
     ((scored.filter((s) => s.outcome === 1).length / scored.length) * 100).toFixed(1)
   );
 
-  let calibrationQuality: ProbabilityCalibrationMetrics['calibrationQuality'] = 'INSUFFICIENT_SAMPLE';
-  if (scored.length >= 6) {
-    if (brierScore <= 0.24 && ece <= 0.12) calibrationQuality = 'GOOD';
-    else if (brierScore <= 0.3 && ece <= 0.22) calibrationQuality = 'MODERATE';
-    else calibrationQuality = 'POOR';
-  }
+  let calibrationQuality: ProbabilityCalibrationMetrics['calibrationQuality'] = 'POOR';
+  if (brierScore <= 0.24 && ece <= 0.12) calibrationQuality = 'GOOD';
+  else if (brierScore <= 0.3 && ece <= 0.22) calibrationQuality = 'MODERATE';
+  else calibrationQuality = 'POOR';
 
   return {
     brierScore,
@@ -837,6 +870,7 @@ export function computeProbabilityCalibration(
     outOfSampleWinRatePct: oosWinRatePct,
     buckets,
     calibrationQuality,
+    disclosure: `Measured strictly on ${scored.length} independent out-of-sample trades (in-sample baseline prior ${Math.round(baselineProb * 100)}%).`,
   };
 }
 
@@ -1078,9 +1112,7 @@ export function runDeterministicBacktest(
 ): BacktestResult {
   const spreadMultiplier = options?.spreadMultiplier ?? 1.0;
   const slippageMultiplier = options?.slippageMultiplier ?? 1.0;
-  const candles = [...rawCandles].sort(
-    (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
-  );
+  const candles = validateCandles(rawCandles, { resolution }).validCandles;
   const closes = candles.map((c) => c.closeBid);
   const lookback = Number(strategy.parameters.lookback ?? 20);
   const atrPeriod = Number(strategy.parameters.atrPeriod ?? 14);
@@ -1491,9 +1523,11 @@ export function evaluateLiveSignal(
     return null;
   }
 
-  const candles = [...rawCandles].sort(
-    (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
-  );
+  const candleCheck = validateCandles(rawCandles, {
+    resolution: strategy.resolution,
+    excludeFormingBar: false,
+  });
+  const candles = candleCheck.validCandles;
   if (candles.length < 60 || quote.quality !== 'VALID') return null;
 
   const closes = candles.map((c) => c.closeBid);
@@ -1558,5 +1592,246 @@ export function evaluateLiveSignal(
     createdAt: new Date(now).toISOString(),
     expiresAt: new Date(now + 10 * 60_000).toISOString(),
     linkedCommandId: null,
+  };
+}
+
+/**
+ * Computes Historical VaR, Parametric Variance-Covariance VaR, Expected Shortfall (CVaR),
+ * Covariance & Correlation Matrix, and Diversification Benefit across open portfolio holdings.
+ * Return series across different instruments are strictly aligned by exact bar timestamps (never array index).
+ */
+export function computePortfolioRiskAnalytics(params: {
+  environment: BrokerEnvironment;
+  positions: Position[];
+  instruments: Instrument[];
+  candlesByEpic: Record<string, Candle[]>;
+  quotes: Record<string, MarketQuote>;
+  accountCurrency: string;
+  fallbackBarVolPct?: number;
+}): PortfolioRiskAnalytics {
+  const nowIso = new Date().toISOString();
+  const openPos = params.positions.filter(
+    (p) => p.environment === params.environment && p.status !== 'CLOSED'
+  );
+  const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+  const round6 = (n: number) => Math.round((n + Number.EPSILON) * 1_000_000) / 1_000_000;
+
+  if (openPos.length === 0) {
+    return {
+      computedAt: nowIso,
+      environment: params.environment,
+      confidenceLevelPct: 95,
+      alignedTimestampsCount: 0,
+      overlapSufficient: true,
+      fallbackAssumptionUsed: false,
+      disclosure: 'No open positions in active environment; portfolio VaR and Expected Shortfall are $0.00.',
+      positionCount: 0,
+      portfolioNotional: 0,
+      historicalVar95: 0,
+      historicalVar99: 0,
+      parametricVar95: 0,
+      parametricVar99: 0,
+      expectedShortfall95: 0,
+      expectedShortfall99: 0,
+      undiversifiedVar95: 0,
+      diversificationBenefitCash: 0,
+      covarianceMatrix: [],
+    };
+  }
+
+  // Aggregate signed account-currency notional per epic (handles multiple legs per epic cleanly)
+  const exposureByEpic = new Map<string, number>();
+  let totalAbsNotional = 0;
+  for (const pos of openPos) {
+    const inst = params.instruments.find(
+      (i) => i.brokerEpic === pos.brokerEpic || i.instrumentId === pos.instrumentId
+    );
+    const q = params.quotes[pos.brokerEpic];
+    const mark =
+      pos.direction === 'BUY'
+        ? q?.bid ?? pos.currentBid ?? pos.entryPrice
+        : q?.ask ?? pos.currentAsk ?? pos.entryPrice;
+    const contractSize = Math.max(0.000001, inst?.spec.contractSize ?? 1);
+    const fx = getQuoteToAccountRate(
+      inst?.quoteCurrency ?? 'USD',
+      params.accountCurrency || 'USD',
+      params.quotes
+    );
+    const absNotional = mark * pos.size * contractSize * fx;
+    const signed = (pos.direction === 'BUY' ? 1 : -1) * absNotional;
+    exposureByEpic.set(pos.brokerEpic, (exposureByEpic.get(pos.brokerEpic) ?? 0) + signed);
+    totalAbsNotional += absNotional;
+  }
+
+  const epics = Array.from(exposureByEpic.keys());
+  const weights = epics.map((e) => exposureByEpic.get(e) ?? 0);
+
+  // Build timestamp -> simple return map per epic
+  const returnsMapByEpic = new Map<string, Map<number, number>>();
+  for (const epic of epics) {
+    const raw = params.candlesByEpic[epic] ?? [];
+    const validated = validateCandles(raw).validCandles;
+    const retMap = new Map<number, number>();
+    for (let i = 1; i < validated.length; i++) {
+      const prevC = validated[i - 1].closeBid;
+      const curC = validated[i].closeBid;
+      const ts = Date.parse(validated[i].timestamp);
+      if (prevC > 0 && curC > 0 && Number.isFinite(ts)) {
+        retMap.set(ts, (curC - prevC) / prevC);
+      }
+    }
+    returnsMapByEpic.set(epic, retMap);
+  }
+
+  // Strict timestamp intersection across all held epics
+  let commonTimestamps: number[] = [];
+  if (epics.length > 0) {
+    const firstMap = returnsMapByEpic.get(epics[0])!;
+    commonTimestamps = Array.from(firstMap.keys())
+      .filter((ts) => epics.every((e) => returnsMapByEpic.get(e)?.has(ts)))
+      .sort((a, b) => a - b);
+  }
+
+  const z95 = 1.6448536;
+  const z99 = 2.3263479;
+  const overlapSufficient = commonTimestamps.length >= 12;
+
+  if (!overlapSufficient) {
+    // Transparent conservative fallback volatility proxy (explicitly disclosed!)
+    const fallbackSigma = Math.max(0.001, (params.fallbackBarVolPct ?? 1.0) / 100);
+    const undiv95 = weights.reduce((acc, w) => acc + Math.abs(w) * fallbackSigma * z95, 0);
+    const undiv99 = weights.reduce((acc, w) => acc + Math.abs(w) * fallbackSigma * z99, 0);
+    const covEntries: PortfolioRiskMatrixEntry[] = epics.map((e) => ({
+      epicA: e,
+      epicB: e,
+      covariance: round6(fallbackSigma * fallbackSigma),
+      correlation: 1,
+    }));
+    return {
+      computedAt: nowIso,
+      environment: params.environment,
+      confidenceLevelPct: 95,
+      alignedTimestampsCount: commonTimestamps.length,
+      overlapSufficient: false,
+      fallbackAssumptionUsed: true,
+      disclosure: `Insufficient timestamp-aligned bar overlap (${commonTimestamps.length}/12 bars) across ${epics.join(', ')}; reporting conservative fallback ${(fallbackSigma * 100).toFixed(2)}% volatility assumption assuming perfect positive correlation.`,
+      positionCount: openPos.length,
+      portfolioNotional: round2(totalAbsNotional),
+      historicalVar95: round2(undiv95),
+      historicalVar99: round2(undiv99),
+      parametricVar95: round2(undiv95),
+      parametricVar99: round2(undiv99),
+      expectedShortfall95: round2(undiv95 * 1.25),
+      expectedShortfall99: round2(undiv99 * 1.25),
+      undiversifiedVar95: round2(undiv95),
+      diversificationBenefitCash: 0,
+      covarianceMatrix: covEntries,
+    };
+  }
+
+  // Aligned return vectors R[i][t]
+  const n = commonTimestamps.length;
+  const alignedSeries: number[][] = epics.map((epic) => {
+    const map = returnsMapByEpic.get(epic)!;
+    return commonTimestamps.map((ts) => map.get(ts)!);
+  });
+
+  // Portfolio P&L series by aligned timestamp: sum_i (w_i * r_{i,t})
+  const portfolioPnls: number[] = [];
+  for (let t = 0; t < n; t++) {
+    let pnl = 0;
+    for (let i = 0; i < epics.length; i++) {
+      pnl += weights[i] * alignedSeries[i][t];
+    }
+    portfolioPnls.push(pnl);
+  }
+
+  // Historical VaR & Expected Shortfall (CVaR) from loss distribution L_t = -pnl_t
+  const losses = portfolioPnls.map((p) => -p).sort((a, b) => a - b); // ascending: largest losses at tail
+  const idx95 = Math.min(losses.length - 1, Math.max(0, Math.ceil(0.95 * losses.length) - 1));
+  const idx99 = Math.min(losses.length - 1, Math.max(0, Math.ceil(0.99 * losses.length) - 1));
+  const historicalVar95 = Math.max(0, losses[idx95]);
+  const historicalVar99 = Math.max(0, losses[idx99]);
+
+  const tail95 = losses.slice(idx95);
+  const tail99 = losses.slice(idx99);
+  const expectedShortfall95 = Math.max(
+    historicalVar95,
+    tail95.length > 0 ? tail95.reduce((a, x) => a + x, 0) / tail95.length : historicalVar95
+  );
+  const expectedShortfall99 = Math.max(
+    historicalVar99,
+    tail99.length > 0 ? tail99.reduce((a, x) => a + x, 0) / tail99.length : historicalVar99
+  );
+
+  // Sample Covariance & Correlation Matrix across timestamp-aligned returns (N - 1 denominator)
+  const means = alignedSeries.map((arr) => arr.reduce((a, x) => a + x, 0) / n);
+  const denom = Math.max(1, n - 1);
+  const cov: number[][] = Array.from({ length: epics.length }, () =>
+    new Array(epics.length).fill(0)
+  );
+
+  for (let i = 0; i < epics.length; i++) {
+    for (let j = i; j < epics.length; j++) {
+      let sumProd = 0;
+      for (let t = 0; t < n; t++) {
+        sumProd += (alignedSeries[i][t] - means[i]) * (alignedSeries[j][t] - means[j]);
+      }
+      const cVal = sumProd / denom;
+      cov[i][j] = cVal;
+      cov[j][i] = cVal;
+    }
+  }
+
+  let portVariance = 0;
+  for (let i = 0; i < epics.length; i++) {
+    for (let j = 0; j < epics.length; j++) {
+      portVariance += weights[i] * weights[j] * cov[i][j];
+    }
+  }
+  const portSigma = Math.sqrt(Math.max(0, portVariance));
+  const parametricVar95 = z95 * portSigma;
+  const parametricVar99 = z99 * portSigma;
+
+  let undiversifiedVar95 = 0;
+  for (let i = 0; i < epics.length; i++) {
+    const assetSigma = Math.sqrt(Math.max(0, cov[i][i]));
+    undiversifiedVar95 += Math.abs(weights[i]) * assetSigma * z95;
+  }
+  const diversificationBenefitCash = Math.max(0, undiversifiedVar95 - parametricVar95);
+
+  const covarianceMatrix: PortfolioRiskMatrixEntry[] = [];
+  for (let i = 0; i < epics.length; i++) {
+    for (let j = i; j < epics.length; j++) {
+      const denomCorr = Math.sqrt(Math.max(0, cov[i][i])) * Math.sqrt(Math.max(0, cov[j][j]));
+      const corr = denomCorr > 0 ? cov[i][j] / denomCorr : i === j ? 1 : 0;
+      covarianceMatrix.push({
+        epicA: epics[i],
+        epicB: epics[j],
+        covariance: round6(cov[i][j]),
+        correlation: Number(Math.max(-1, Math.min(1, corr)).toFixed(4)),
+      });
+    }
+  }
+
+  return {
+    computedAt: nowIso,
+    environment: params.environment,
+    confidenceLevelPct: 95,
+    alignedTimestampsCount: n,
+    overlapSufficient: true,
+    fallbackAssumptionUsed: false,
+    disclosure: `Computed from ${n} exact timestamp-aligned return bars across ${epics.length} open instrument(s) without index-mismatch distortion.`,
+    positionCount: openPos.length,
+    portfolioNotional: round2(totalAbsNotional),
+    historicalVar95: round2(historicalVar95),
+    historicalVar99: round2(historicalVar99),
+    parametricVar95: round2(parametricVar95),
+    parametricVar99: round2(parametricVar99),
+    expectedShortfall95: round2(expectedShortfall95),
+    expectedShortfall99: round2(expectedShortfall99),
+    undiversifiedVar95: round2(undiversifiedVar95),
+    diversificationBenefitCash: round2(diversificationBenefitCash),
+    covarianceMatrix,
   };
 }

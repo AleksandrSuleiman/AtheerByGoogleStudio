@@ -3,6 +3,7 @@ import type {
   AssetClass,
   AtieAnalysisSnapshot,
   AtieAutonomousConfig,
+  AutomatedTradingUniverseEnvironmentConfig,
   BacktestResult,
   BrokerAccountPreferences,
   BrokerEnvironment,
@@ -239,10 +240,25 @@ export const api = {
       method: 'POST',
     }),
 
-  closePosition: (positionId: string) =>
+  closePosition: (positionId: string, idempotencyKey?: string, reason?: string) =>
     apiFetch<{ position: Position }>(`/api/v1/positions/${encodeURIComponent(positionId)}/close`, {
       method: 'POST',
+      body: JSON.stringify({ idempotencyKey, reason }),
     }),
+
+  partialClosePosition: (
+    positionId: string,
+    closeSize: number,
+    idempotencyKey?: string,
+    reason?: string
+  ) =>
+    apiFetch<{ position: Position }>(
+      `/api/v1/positions/${encodeURIComponent(positionId)}/partial-close`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ closeSize, idempotencyKey, reason }),
+      }
+    ),
 
   amendPosition: (positionId: string, stopLoss: number | null, takeProfit: number | null) =>
     apiFetch<{ position: Position }>(`/api/v1/positions/${encodeURIComponent(positionId)}`, {
@@ -308,6 +324,21 @@ export const api = {
 
   updateAtieConfig: (payload: Partial<Pick<AtieAutonomousConfig, 'enabled' | 'autoExecute' | 'resolution' | 'maxConcurrentPositions' | 'cooldownMinutes' | 'monitoredEpics'>>) =>
     apiFetch<{ atieConfig: AtieAutonomousConfig }>('/api/v1/ai/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAutomatedUniverse: (payload: {
+    environment: BrokerEnvironment;
+    enabled?: boolean;
+    epics?: string[];
+    disabledEpics?: string[];
+  }) =>
+    apiFetch<{
+      environment: BrokerEnvironment;
+      universe: AutomatedTradingUniverseEnvironmentConfig;
+      authorizedEpics: string[];
+    }>('/api/v1/automation/universe', {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),

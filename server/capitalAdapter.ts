@@ -909,7 +909,13 @@ export class CapitalComAdapter {
     const status = mapCapitalMarketStatus(m.marketStatus);
     const tickSize = inferTickSize(m.bid);
     const nowIso = new Date().toISOString();
-    const quoteTs = m.updateTimeUTC ? new Date(`${m.updateTimeUTC}Z`).toISOString() : nowIso;
+    const rawQuoteTs = m.updateTimeUTC
+      ? m.updateTimeUTC.endsWith('Z') || m.updateTimeUTC.includes('+')
+        ? m.updateTimeUTC
+        : `${m.updateTimeUTC}Z`
+      : nowIso;
+    const parsedQuoteMs = Date.parse(rawQuoteTs);
+    const quoteTs = Number.isFinite(parsedQuoteMs) ? new Date(parsedQuoteMs).toISOString() : nowIso;
     const source = environment === 'LIVE' ? 'CAPITAL_LIVE' : 'CAPITAL_DEMO';
     const instrumentId = `cap-${m.epic.toLowerCase()}`;
 
@@ -1355,9 +1361,15 @@ export class CapitalComAdapter {
             quality: status === 'TRADEABLE' ? 'VALID' : 'STALE',
             volumeSemantics: 'VOLUME_UNCLASSIFIED',
             lastTradedVolume: null,
-            timestamp: snap.updateTimeUTC
-              ? new Date(`${snap.updateTimeUTC}Z`).toISOString()
-              : nowIso,
+            timestamp: (() => {
+              if (!snap.updateTimeUTC) return nowIso;
+              const iso =
+                snap.updateTimeUTC.endsWith('Z') || snap.updateTimeUTC.includes('+')
+                  ? snap.updateTimeUTC
+                  : `${snap.updateTimeUTC}Z`;
+              const ms = Date.parse(iso);
+              return Number.isFinite(ms) ? new Date(ms).toISOString() : nowIso;
+            })(),
             ingestedAt: nowIso,
           }
         : null;
@@ -1560,6 +1572,64 @@ export class CapitalComAdapter {
     return { orders, quotes };
   }
 
+  public async fetchTransactionHistory(
+    environment: BrokerEnvironment,
+    accountId?: string,
+    fromIso?: string,
+    toIso?: string
+  ): Promise<
+    Array<{
+      reference: string;
+      dealId: string;
+      instrumentName: string;
+      transactionType: string;
+      value: number;
+      size: number;
+      currency: string;
+      dateUtc: string;
+      note: string;
+    }>
+  > {
+    return this.withAccountContext(environment, accountId, async () => {
+      const to = toIso ? new Date(toIso) : new Date();
+      const from = fromIso ? new Date(fromIso) : new Date(to.getTime() - 30 * 86_400_000);
+      const qs = new URLSearchParams({
+        from: from.toISOString().slice(0, 19),
+        to: to.toISOString().slice(0, 19),
+      });
+      const data = await this.request<{
+        transactions?: Array<{
+          reference?: string;
+          dealId?: string;
+          instrumentName?: string;
+          transactionType?: string;
+          size?: number | string;
+          value?: number | string;
+          currency?: string;
+          dateUtc?: string;
+          date?: string;
+          note?: string;
+        }>;
+      }>(environment, `/history/transactions?${qs.toString()}`);
+
+      return (data.transactions ?? []).map((tx, idx) => {
+        const rawDate = tx.dateUtc ?? tx.date;
+        const parsedMs = rawDate ? Date.parse(rawDate.endsWith('Z') ? rawDate : `${rawDate}Z`) : Date.now();
+        return {
+          reference: String(tx.reference ?? tx.dealId ?? `tx-${idx}-${parsedMs}`),
+          dealId: String(tx.dealId ?? tx.reference ?? `tx-${idx}`),
+          instrumentName: String(tx.instrumentName ?? ''),
+          transactionType: String(tx.transactionType ?? 'TRADE').toUpperCase(),
+          value: Number(tx.value ?? 0) || 0,
+          size: Number(tx.size ?? 0) || 0,
+          currency: String(tx.currency ?? 'USD').toUpperCase(),
+          dateUtc: Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : new Date().toISOString(),
+          note: String(tx.note ?? ''),
+        };
+      });
+    });
+  }
+
   private sanitizeNumeric(value: number): number {
     return Number(value.toFixed(6));
   }
@@ -1679,6 +1749,39 @@ export class CapitalComAdapter {
         { method: 'DELETE' }
       )
     );
+  }
+
+  public async partialClosePosition(
+    environment: BrokerEnvironment,
+    params: {
+      dealId: string;
+      epic: string;
+      direction: OrderDirection;
+      closeSize: number;
+      targetAccountId?: string;
+    }
+  ): Promise<{ dealReference?: string; mode: 'NETTING_OPPOSING_ORDER' }> {
+    const prefs =
+      this.getCachedPreferences(environment) ??
+      (await this.fetchAccountPreferences(environment).catch(() => null));
+    if (prefs?.hedgingMode) {
+      throw new Error(
+        `Partial close blocked: Capital.com ${environment} account has hedgingMode=true where opposing orders open hedged positions instead of reducing ${params.dealId}. Disable hedgingMode or use full close.`
+      );
+    }
+
+    const oppositeDirection: OrderDirection = params.direction === 'BUY' ? 'SELL' : 'BUY';
+    const res = await this.submitOrder(
+      environment,
+      {
+        epic: params.epic,
+        direction: oppositeDirection,
+        size: this.sanitizeNumeric(params.closeSize),
+        orderType: 'MARKET',
+      },
+      params.targetAccountId
+    );
+    return { dealReference: res.dealReference, mode: 'NETTING_OPPOSING_ORDER' };
   }
 
   public async amendPosition(

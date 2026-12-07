@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { GeminiAIProvider } from './aiProvider.ts';
+import { validateCandles } from './marketFeed.ts';
 import { floorToDealStep, getQuoteToAccountRate, resolveInstrumentLeverage } from './sizingAndFx.ts';
 import type { PersistedState } from './store.ts';
 import {
@@ -129,9 +130,7 @@ export function runAtieAnalysis(params: {
   const { state, environment, instrument, quote, allQuotes, candles, higherTfCandles, resolution, account } =
     params;
   const nowIso = new Date().toISOString();
-  const sorted = [...candles].sort(
-    (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
-  );
+  const sorted = validateCandles(candles, { resolution }).validCandles;
   const completedIdx = Math.max(0, sorted.length - 2);
   const closes = sorted.map((c) => c.closeBid);
 
@@ -304,20 +303,30 @@ export function runAtieAnalysis(params: {
   const step = Math.max(0.000001, instrument.spec.sizeIncrement || instrument.spec.minDealSize || 0.01);
   const rawSize = riskPerUnit > 0 ? maxRiskCash / riskPerUnit : 0;
   const floored = floorToDealStep(rawSize, step, instrument.spec.maxDealSize);
-  const suggestedSize = Math.max(instrument.spec.minDealSize, floored);
+  const sizeBelowBrokerMin = floored < instrument.spec.minDealSize;
+  // Rule 11: NEVER round a risk-limited quantity upward to meet broker minimums.
+  const suggestedSize = floored;
   const estMarginCash =
     candidateEntry * suggestedSize * instrument.spec.contractSize * fxRate * effectiveMarginFactor;
   const postReservePct =
     equity > 0 ? (((account!.availableMargin - estMarginCash) / equity) * 100) : 0;
 
   // 12-Point Opportunity Evaluation Checklist
-  const quoteAgeMs = quote ? Date.now() - Date.parse(quote.ingestedAt) : Infinity;
+  const nowMs = Date.now();
+  const ingestedAgeMs = quote ? nowMs - Date.parse(quote.ingestedAt) : Infinity;
+  const sourceAgeMs = quote ? nowMs - Date.parse(quote.sourceTimestamp ?? quote.timestamp) : Infinity;
+  const quoteAgeMs = Math.max(
+    Number.isFinite(ingestedAgeMs) ? ingestedAgeMs : Infinity,
+    Number.isFinite(sourceAgeMs) ? sourceAgeMs : Infinity
+  );
   const checklist: AtieOpportunityCheck[] = [
     {
       step: 1,
       name: 'Broker Data & Quote Integrity',
       status: quote && quote.quality === 'VALID' && quoteAgeMs <= policy.maxQuoteAgeMs && sorted.length >= 60 ? 'PASS' : 'FAIL',
-      detail: quote ? `${quote.source} · ${sorted.length} bars · age ${Math.round(quoteAgeMs)}ms` : 'Live broker quote missing',
+      detail: quote
+        ? `${quote.source} · ${sorted.length} bars · source age ${Math.round(sourceAgeMs)}ms / ingested ${Math.round(ingestedAgeMs)}ms`
+        : 'Live broker quote missing',
     },
     {
       step: 2,
@@ -387,14 +396,16 @@ export function runAtieAnalysis(params: {
       step: 10,
       name: 'Margin Reserve & Policy Leverage Cap',
       status:
-        !account?.connected
+        !account?.connected || sizeBelowBrokerMin
           ? 'FAIL'
           : postReservePct >= policy.marginReserveMinPct
           ? 'PASS'
           : 'FAIL',
-      detail: account?.connected
-        ? `Eff. ${effectiveLev}x (Broker max ${brokerLevMax}x) · Post-trade reserve ${postReservePct.toFixed(1)}% vs min ${policy.marginReserveMinPct}%`
-        : `${environment} account disconnected`,
+      detail: !account?.connected
+        ? `${environment} account disconnected`
+        : sizeBelowBrokerMin
+        ? `Risk-capped size (${floored}) < broker minDealSize (${instrument.spec.minDealSize}) — cannot safely round up`
+        : `Eff. ${effectiveLev}x (Broker max ${brokerLevMax}x) · Post-trade reserve ${postReservePct.toFixed(1)}% vs min ${policy.marginReserveMinPct}%`,
     },
     {
       step: 11,

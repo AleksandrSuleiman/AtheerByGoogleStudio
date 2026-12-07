@@ -44,18 +44,76 @@ export interface ExecutionOutcome {
  * TOCTOU Execution Authorization Gate, and Capital.com OMS lifecycle tracking.
  */
 export class ExecutionOrchestrator {
+  private intentLocks: Map<string, Promise<void>> = new Map();
+
   constructor(
     private store: StateStore,
     private riskEngine: RiskAndOmsEngine
   ) {}
 
+  private async withIntentLock<T>(key: string | undefined, fn: () => Promise<T>): Promise<T> {
+    if (!key) return fn();
+    const prev = this.intentLocks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chained = prev.then(() => current, () => current);
+    this.intentLocks.set(key, chained);
+    await prev.catch(() => {});
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.intentLocks.get(key) === chained) {
+        this.intentLocks.delete(key);
+      }
+    }
+  }
+
   public async submitIntent(intent: TradeExecutionIntent): Promise<ExecutionOutcome> {
-    const inst = this.store.state.instruments.find(
-      (i) => i.instrumentId === intent.instrumentId || i.brokerEpic === intent.instrumentId
-    );
-    const baseIdempotency =
-      intent.idempotencyKey ??
-      `exec-${intent.origin.toLowerCase()}-${crypto.randomBytes(5).toString('hex')}`;
+    return this.withIntentLock(intent.idempotencyKey, async () => {
+      if (intent.idempotencyKey) {
+        const prior = this.store.state.orders.find(
+          (o) => o.idempotencyKey === intent.idempotencyKey
+        );
+        if (prior) {
+          const dummyPreflight: RiskPreflightResult = {
+            approvalId: prior.riskApprovalId ?? null,
+            decision: prior.state === 'REJECTED' || prior.state === 'RISK_REJECTED' ? 'REJECT' : 'APPROVE',
+            expiresAt: prior.updatedAt,
+            environment: prior.environment,
+            accountId: prior.accountId,
+            instrumentId: prior.instrumentId,
+            specVersion: prior.specVersion,
+            quoteId: `replay-${prior.commandId}`,
+            quoteAgeMs: 0,
+            executablePrice: prior.executedPrice ?? prior.requestedPrice,
+            estimatedNotional: 0,
+            estimatedMargin: 0,
+            estimatedSpreadCost: 0,
+            worstCaseRiskCash: 0,
+            worstCaseRiskPct: 0,
+            recommendedSize: prior.size,
+            checks: [],
+            reasons: ['Idempotent replay returned existing persisted OrderCommand'],
+          };
+          return {
+            approved: prior.state !== 'REJECTED' && prior.state !== 'RISK_REJECTED',
+            preflight: dummyPreflight,
+            finalSize: prior.size,
+            command: prior,
+            rejectedReasons: prior.rejectReason ? [prior.rejectReason] : [],
+          };
+        }
+      }
+
+      const inst = this.store.state.instruments.find(
+        (i) => i.instrumentId === intent.instrumentId || i.brokerEpic === intent.instrumentId
+      );
+      const baseIdempotency =
+        intent.idempotencyKey ??
+        `exec-${intent.origin.toLowerCase()}-${crypto.randomBytes(5).toString('hex')}`;
 
     const initialReq: RiskPreflightRequest = {
       environment: intent.environment,
@@ -129,6 +187,7 @@ export class ExecutionOrchestrator {
       command,
       rejectedReasons: command.rejectReason ? [command.rejectReason] : [],
     };
+    });
   }
 
   public async executePreapproved(
